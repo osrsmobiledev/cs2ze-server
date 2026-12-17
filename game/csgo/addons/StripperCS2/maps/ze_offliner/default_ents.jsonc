@@ -1,0 +1,84 @@
+{
+	"modify": [
+		{
+			//fix broken respawn toggle that could toggle multiple times
+			"match":
+			{
+				"targetname": "[PR#]once_end_win",
+				"io": [
+					{
+						"targetname": "[PR#]zr_toggle_respawn",
+						"inputname": "trigger"
+					}
+				]
+			},
+			"replace":
+			{
+				"io": {
+					"inputname": "Disable"
+				}
+			}
+		},
+		{
+			//add cOLa-style boss attack chat warnings
+			"match":
+			{
+				"classname": "logic_case",
+				"targetname": "[PR#]boss_choose_attacks_case"
+			},
+			"insert":
+			{
+				"io": [
+					{
+						"outputname": "OnCase01",
+						"targetname": "[PR#]cmd",
+						"inputname": "Command",
+						"overrideparam": "say | BOSS: GRAVITY (PULL) |"
+					},
+					{
+						"outputname": "OnCase02",
+						"targetname": "[PR#]cmd",
+						"inputname": "Command",
+						"overrideparam": "say | BOSS: DODGE SPHERES & CUBES |"
+					},
+					{
+						"outputname": "OnCase03",
+						"targetname": "[PR#]cmd",
+						"inputname": "Command",
+						"overrideparam": "say | BOSS: ZOMBIE TELEPORT |"
+					},
+					{
+						"outputname": "OnCase04",
+						"targetname": "[PR#]cmd",
+						"inputname": "Command",
+						"overrideparam": "say | BOSS: DODGE BEAMS |"
+					},
+					{
+						"outputname": "OnCase06",
+						"targetname": "[PR#]cmd",
+						"inputname": "Command",
+						"overrideparam": "say | BOSS: PLATFORM ATTACK |"
+					},
+					{
+						"outputname": "OnCase07",
+						"targetname": "[PR#]cmd",
+						"inputname": "Command",
+						"overrideparam": "say | BOSS: SHOCKWAVE IN 5 SECONDS |"
+					},
+					{
+						"outputname": "OnCase08",
+						"targetname": "[PR#]cmd",
+						"inputname": "Command",
+						"overrideparam": "say | BOSS: WIND (PUSH) |"
+					},
+					{
+						"outputname": "OnCase09",
+						"targetname": "[PR#]cmd",
+						"inputname": "Command",
+						"overrideparam": "say | BOSS: ROTATING LASERS |"
+					}
+				]
+			}
+		}
+	]
+}

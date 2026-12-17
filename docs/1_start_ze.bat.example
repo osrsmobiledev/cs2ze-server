@@ -1,0 +1,17 @@
+@echo off
+tasklist /FI "IMAGENAME eq mariadbd.exe" 2>NUL | find /I /N "mariadbd.exe">NUL
+if "%ERRORLEVEL%"=="1" (
+    start "" /MIN "C:\cs2ze\mariadb\bin\mariadbd.exe" --datadir="C:\cs2ze\mariadb\data" --bind-address=127.0.0.1 --p<REDACTED>
+    timeout /t 2 /nobreak >NUL
+)
+
+:restart_loop
+powershell -ExecutionPolicy Bypass -File "C:\cs2ze\patch_gameinfo.ps1"
+cs2.exe -dedicated -console -usercon -nomaster -p<REDACTED> 27015 -maxplayers 16 +ip 0.0.0.0 +sv_lan 0 +game_type 0 +game_mode 0 +map de_dust2 +host_workshop_collection 3857774206 +workshop_start_map 3215084604
+if "%ERRORLEVEL%"=="0" goto shutdown_db
+echo [CS2 ZE] Server exited with code %ERRORLEVEL%. Restarting in 5 seconds (Press Ctrl+C to stop)...
+timeout /t 5
+goto restart_loop
+
+:shutdown_db
+"C:\cs2ze\mariadb\bin\mariadb-admin.exe" -h 127.0.0.1 -P 3306 -u root -p<REDACTED> shutdown >NUL 2>&1

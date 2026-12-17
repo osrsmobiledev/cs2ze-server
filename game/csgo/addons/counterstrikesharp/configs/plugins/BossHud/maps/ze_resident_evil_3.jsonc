@@ -1,0 +1,92 @@
+[
+  {
+    "name": "Nemesis",
+    "counter": "Special_Health"
+  },
+  {
+    "name": "Nemesis",
+    "minorhud": true,
+    "timeout": 5.0,
+    "counter": "house_nemesis_hp_iterations"
+  },
+  {
+    "name": "Crocodile",
+    "counter": "random_crocodile_hp_iterations"
+  },
+  {
+    "name": "Nemesis",
+    "minorhud": true,
+    "timeout": 5.0,
+    "counter": "parking_nemesis_hp_iterations"
+  },
+  {
+    "counter": "em_counter1"
+  },
+  {
+    "counter": "em_counter2"
+  },
+  {
+    "breakable": "ivy.pbox",
+    "hitmarkeronly": true,
+    "showbeaten": false
+  },
+  {
+    "hitmarkeronly": true,
+    "multitrigger": true,
+    "showbeaten": false,
+    "templated": true,
+    "breakable": "Derek_Michael_Chauvin_b_",
+    "maxhp": 10000000
+  },
+  {
+    "hitmarkeronly": true,
+    "multitrigger": true,
+    "showbeaten": false,
+    "templated": true,
+    "breakable": "Derek_Michael_Chauvin",
+    "maxhp": 10000000
+  },
+  {
+    "hitmarkeronly": true,
+    "multitrigger": true,
+    "showbeaten": false,
+    "templated": true,
+    "breakable": "Amber_Laura_Heard_b_",
+    "maxhp": 10000000
+  },
+  {
+    "hitmarkeronly": true,
+    "multitrigger": true,
+    "showbeaten": false,
+    "templated": true,
+    "breakable": "Amber_Laura_Heard",
+    "maxhp": 10000000
+  },
+  {
+    "hitmarkeronly": true,
+    "multitrigger": true,
+    "showbeaten": false,
+    "templated": true,
+    "breakable": "George_Perry_Floyd_b_",
+    "maxhp": 10000000
+  },
+  {
+    "hitmarkeronly": true,
+    "multitrigger": true,
+    "showbeaten": false,
+    "templated": true,
+    "breakable": "George_Perry_Floyd",
+    "maxhp": 10000000
+  },
+  {
+    "hitmarkeronly": true,
+    "showbeaten": false,
+    "breakable": "licker_target_pbox",
+    "multitrigger": true
+  },
+  {
+    "hitmarkeronly": true,
+    "showbeaten": false,
+    "breakable": "licker_pbox"
+  }
+]

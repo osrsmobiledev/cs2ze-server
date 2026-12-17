@@ -1,0 +1,73 @@
+{
+	"Human": {
+		"Default Human": {
+			"enabled": true,
+			"team_default": true,
+			"health": 100,
+			"models": [
+				{
+					"modelname": "agents/models/cola/nierautomata/2b/2b_nohitbox.vmdl",
+					"color": "255 255 255",
+					"skins": [
+						0
+					]
+				},
+				{
+					"modelname": "agents/models/cola/vocaloid/miku/miku_nohitbox.vmdl",
+					"color": "255 255 255",
+					"skins": [
+						0
+					]
+				}
+			],
+			"scale": 1.0,
+			"speed": 1.0,
+			"gravity": 1.0,
+			"admin_flag": ""
+		}
+	},
+	"Zombie": {
+		"Classic Zombie": {
+			"enabled": true,
+			"team_default": true,
+			"health": 5000,
+			"models": [
+				{
+					"modelname": "agents/models/cola/zombie_classic/zombie_classic_hitbox.vmdl",
+					"color": "255 255 255",
+					"skins": [
+						0
+					]
+				}
+			],
+			"scale": 1.0,
+			"speed": 1.05,
+			"gravity": 1.0,
+			"knockback": 1.0,
+			"admin_flag": "",
+			"health_regen_count": 100,
+			"health_regen_interval": 5.0
+		},
+		"MotherZombie": {
+			"enabled": true,
+			"team_default": false,
+			"health": 10000,
+			"models": [
+				{
+					"modelname": "agents/models/otakku/zombie_headcrab_claws/zombie_headcrab_claws.vmdl",
+					"color": "255 255 255",
+					"skins": [
+						0
+					]
+				}
+			],
+			"scale": 1.0,
+			"speed": 1.08,
+			"gravity": 1.0,
+			"knockback": 0.85,
+			"admin_flag": "",
+			"health_regen_count": 200,
+			"health_regen_interval": 5.0
+		}
+	}
+}

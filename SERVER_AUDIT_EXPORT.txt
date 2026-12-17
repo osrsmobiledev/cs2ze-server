@@ -1,0 +1,95 @@
+========================================================================
+CS2 ZOMBIE ESCAPE SERVER AUDIT & CURRENT CONFIGURATION EXPORT
+Target Host: Windows Dedicated Server (C:\cs2ze\)
+Goal: Online Multiplayer CS2 Zombie Escape (cOLa-TeaM / Source2ZE style)
+========================================================================
+
+[1] STARTUP & NETWORKING
+- Launcher: C:\cs2ze\game\bin\win64\1_start_ze.bat
+  - Starts local MariaDB 11.4.0 bound strictly to 127.0.0.1:3306
+  - Launches cs2.exe with:
+    -dedicated -console -usercon -nomaster -port 27015 -maxplayers 16
+    +ip 0.0.0.0 +sv_lan 0 +sv_setsteamaccount <GSLT_REDACTED>
+    +game_type 0 +game_mode 0 +map de_dust2 +host_workshop_map 3307061089
+  - Shuts down MariaDB cleanly on server exit.
+- Steam Datagram Relay (SDR) / IP Protection (gameinfo.gi):
+  - ConVars: "net_p2p_listen_dedicated" "1"
+  - NetworkSystem: "CreateListenSocketP2P" "2"
+  - Public listing disabled via -nomaster; friends connect via SteamID3
+    (`connect [A:1:xxxxxxxxx:xxxxxxx]:0` from server `status`).
+- server.cfg (C:\cs2ze\game\csgo\cfg\server.cfg):
+  - hostname "cOLa-Style CS2 Zombie Escape"
+  - sv_lan 0
+  - // sv_password "" (optional friends-only lock)
+  - sv_cheats 0
+  - tv_enable 0
+  - rcon_password <24-char_random_password_set>
+  - sv_rcon_whitelist_address "127.0.0.1" (note: CS2 logs unknown command)
+  - log_flags SndOperators +donotecho
+- gamemode_casual_server.cfg (C:\cs2ze\game\csgo\cfg\gamemode_casual_server.cfg):
+  - bot_quota 0 (no bots on start; toggleable via !ze)
+  - sv_enablebunnyhopping 1, sv_autobunnyhopping 1
+  - sv_airaccelerate 150, sv_accelerate 10
+  - sv_falldamage_scale 0
+  - sv_staminajumpcost 0, sv_staminalandcost 0, sv_staminamax 0
+  - mp_friendlyfire 0, mp_teammates_are_enemies 0
+  - ammo_item_limit_healthshot 10, healthshot_health 50
+  - mp_weapons_allow_typecount -1, ammo_grenade_limit_total 10
+
+[2] INSTALLED METAMOD & COUNTERSTRIKESHARP STACK
+- Metamod:Source (4 active VDFs):
+  1. counterstrikesharp.vdf (.NET 10 runtime, FollowCS2ServerGuidelines = false)
+  2. cs2fixes.vdf (Zombie:Reborn + EntWatch + TopDefender + ZE movement/QOL)
+  3. multiaddonmanager.vdf
+  4. StripperCS2.vdf
+- CounterStrikeSharp Plugins (9 active):
+  1. cs2-store + CS2MenuManager_MenuManager (WASD menu: W/S/D/A/Tab)
+  2. cs2-HitMark + cs2-HitMarkApi (cOLa .vpcf hitmarkers & damage digits)
+  3. BossHud (199 map configs) + BossHitMarkBridge (supports breakable + math_counter bosses)
+  4. ZrCountdownAudio (10-to-1 infection countdown audio + .vpcf precache)
+  5. FortniteEmotesNDances (!dance / !emote)
+  6. HealthshotCmd (!hshot / /hshot)
+  7. PracticeCmd (!ze / !practice / !admin, !god with hit alerts, !noclip, !saveloc, !tele, !slow, !hp)
+
+[3] STORE & DATABASE (FREE FOR ALL PLAYERS)
+- MariaDB 11.4.0 (C:\cs2ze\mariadb\):
+  - my.ini enforces bind-address=127.0.0.1 and port=3306 under [mysqld]
+  - Database: cs2store (local only, never exposed to 0.0.0.0)
+- cs2-store/config.toml:
+  - EnableCs2Fixes = true
+  - [DefaultModels]: Terrorist = [], CounterTerrorist = []
+  - [Credits."default"]: Start = 999999
+  - MenuType = "WasdMenu", VipFlag = "@css/root"
+- cs2-store/cs2-store.json:
+  - 413 total items (Human Skins, Zombie Skins, Skin color, Wings, Custom Weapons, Buy Weapon)
+  - Verified: 0 items have non-zero price; 0 items have VIP/admin flag locks.
+
+[4] CS2FIXES & MULTIADDONMANAGER
+- cs2fixes.cfg (C:\cs2ze\game\csgo\addons\cs2fixes\cfg\cs2fixes.cfg):
+  - cs2f_noblock_enable 1, cs2f_noblock_grenades 1
+  - cs2f_movement_unlocker_enable 1, cs2f_use_old_push 1
+  - cs2f_allow_duck_spam 1, cs2f_fix_pusher_solid_toggle 1
+  - cs2f_trigger_timer_enable 1, cs2f_fix_hud_flashing 0
+  - entwatch_enable 1, entwatch_hud 1, entwatch_glow 9999
+  - zr_enable 1, zr_infect_spawn_time_min 15, zr_infect_spawn_time_max 15
+  - zr_damage_cash_scale 1.0
+  - cs2f_mapmigrations_20260121 2, 20260420 2, 20260922 2
+  - Configs synced: 218 EntWatch, 199 BossHud, 26 StripperCS2
+- multiaddonmanager.cfg:
+  - mm_extra_addons "3304608958,3157463861"
+  - mm_addon_mount_download 0
+  - mm_cache_clients_with_addons 1
+  - mm_cache_clients_duration 0
+  - mm_block_disconnect_messages 1
+
+[5] REMAINING MANUAL / EXTERNAL CHECKS FOR REVIEW
+1. Windows Firewall: Run as Administrator if allowing direct UDP 27015:
+   New-NetFirewallRule -DisplayName "CS2 ZE Server UDP 27015" -Direction Inbound -Protocol UDP -LocalPort 27015 -Action Allow -Profile Any
+   (Do NOT open TCP 27015 RCON externally.)
+2. Workshop 3304608958 Backup: No external backup exists outside
+   C:\cs2ze\game\bin\win64\steamapps\workshop\content\730\3304608958\
+   (removed from public Steam Workshop; copy externally).
+3. Live Runtime Verification Needed:
+   - Test SDR [A:1:...] connection from a friend outside LAN (confirm `status` shows P2P/SDR socket and no home IP leak).
+   - Check if any `server.cfg` / `cs2fixes.cfg` / `PracticeCmd` settings have multiplayer edge cases (e.g., whether `3304608958` clients can download from server/cache when removed from Workshop, `cs2f_fix_hud_flashing 0` vs `1` with warmup, etc.).
+========================================================================

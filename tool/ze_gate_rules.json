@@ -1,0 +1,79 @@
+{
+  "rules": [
+    {
+      "name": "Insecure LAN Mode",
+      "scope": "cfg",
+      "pattern": "^\\s*sv_lan\\s+1\\b"
+    },
+    {
+      "name": "Cheats Enabled in Production Config",
+      "scope": "cfg",
+      "pattern": "^\\s*sv_cheats\\s+1\\b"
+    },
+    {
+      "name": "CSTV Enabled (RAM Leak & MAM Crash Risk)",
+      "scope": "cfg",
+      "pattern": "^\\s*tv_enable\\s+1\\b"
+    },
+    {
+      "name": "Invalid CS2 ConVar (sv_rcon_whitelist_address)",
+      "scope": "cfg",
+      "pattern": "^\\s*sv_rcon_whitelist_address\\b"
+    },
+    {
+      "name": "Invalid CS2 ConVar (sv_pure)",
+      "scope": "cfg",
+      "pattern": "^\\s*sv_pure\\b"
+    },
+    {
+      "name": "Map-Placed Weapons Disabled",
+      "scope": "cfg",
+      "pattern": "^\\s*mp_weapons_allow_map_placed\\s+0\\b"
+    },
+    {
+      "name": "Game Ban Blocker Disabled",
+      "scope": "cs2fixes_cfg",
+      "pattern": "^\\s*cs2f_fix_game_bans\\s+0\\b"
+    },
+    {
+      "name": "HUD Flashing Hack Breaks Warmup",
+      "scope": "cs2fixes_cfg",
+      "pattern": "^\\s*cs2f_fix_hud_flashing\\s+1\\b"
+    },
+    {
+      "name": "Critical Multiplayer ZE Fix Disabled",
+      "scope": "cs2fixes_cfg",
+      "pattern": "^\\s*(cs2f_drop_map_weapons|cs2f_prevent_using_players|cs2f_fix_pusher_solid_toggle)\\s+0\\b"
+    },
+    {
+      "name": "Particle Messages Blocked (Hides Item Effects)",
+      "scope": "cs2fixes_cfg",
+      "pattern": "^\\s*cs2f_block_particle_msgs\\s+1\\b"
+    },
+    {
+      "name": "Mount Download Loop Risk",
+      "scope": "mam_cfg",
+      "pattern": "^\\s*mm_addon_mount_download\\s+1\\b"
+    },
+    {
+      "name": "Non-Empty mm_client_extra_addons (Open Issue #90)",
+      "scope": "mam_cfg",
+      "pattern": "^\\s*mm_client_extra_addons\\s+\"[^\"]+\""
+    },
+    {
+      "name": "MariaDB Exposed Beyond Loopback",
+      "scope": "db_and_bat",
+      "pattern": "bind-address\\s*=\\s*0\\.0\\.0\\.0"
+    },
+    {
+      "name": "CS2Fixes Compatibility Disabled",
+      "scope": "store_toml",
+      "pattern": "^\\s*EnableCs2Fixes\\s*=\\s*false\\b"
+    },
+    {
+      "name": "Unsafe Command String Interpolation",
+      "scope": "csharp",
+      "pattern": "Server\\.ExecuteCommand\\s*\\(\\s*\\$\""
+    }
+  ]
+}

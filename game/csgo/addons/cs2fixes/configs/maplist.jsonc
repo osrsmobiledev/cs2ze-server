@@ -1,0 +1,20 @@
+{
+  "Maps": {
+    "ze_minecraft_p":             { "enabled": true, "workshop_id": 3215084604, "display_name": "ze_minecraft_p",             "min_players": 0, "cooldown": 2 },
+    "ze_tilex_escape_p":          { "enabled": true, "workshop_id": 3109957993, "display_name": "ze_tilex_escape_p",          "min_players": 0, "cooldown": 2 },
+    "ze_shroomforest2_p":         { "enabled": true, "workshop_id": 3258673372, "display_name": "ze_shroomforest2_p",         "min_players": 0, "cooldown": 3 },
+    "ze_boatescape888":           { "enabled": true, "workshop_id": 3169214837, "display_name": "ze_boatescape888",           "min_players": 0, "cooldown": 2 },
+    "ze_offliner":                { "enabled": true, "workshop_id": 3255547370, "display_name": "ze_offliner",                "min_players": 0, "cooldown": 2 },
+    "ze_immortal_flame":          { "enabled": true, "workshop_id": 3292773390, "display_name": "ze_immortal_flame",          "min_players": 0, "cooldown": 3 },
+    "ze_gris_p":                  { "enabled": true, "workshop_id": 3624912780, "display_name": "ze_gris_p",                  "min_players": 0, "cooldown": 3 },
+    "ze_grau_p":                  { "enabled": true, "workshop_id": 3246171131, "display_name": "ze_grau_p",                  "min_players": 4, "cooldown": 4 },
+    "ze_mist_p":                  { "enabled": true, "workshop_id": 3318559672, "display_name": "ze_mist_p",                  "min_players": 4, "cooldown": 3 },
+    "ze_fapescape_rote_p":        { "enabled": true, "workshop_id": 3231280179, "display_name": "ze_fapescape_rote_p",        "min_players": 4, "cooldown": 4 },
+    "ze_ffxii_paramina_rift":     { "enabled": true, "workshop_id": 3353405580, "display_name": "ze_ffxii_paramina_rift",     "min_players": 4, "cooldown": 4 },
+    "ze_serpentis_temple":        { "enabled": true, "workshop_id": 3357015378, "display_name": "ze_serpentis_temple",        "min_players": 6, "cooldown": 4 },
+    "ze_pirates_port_royal":      { "enabled": true, "workshop_id": 3381572627, "display_name": "ze_pirates_port_royal",      "min_players": 6, "cooldown": 4 },
+    "ze_ffvii_mako_reactor_v6_p": { "enabled": true, "workshop_id": 3273375829, "display_name": "ze_ffvii_mako_reactor_v6_p", "min_players": 6, "cooldown": 4 },
+    "ze_ffxii_ridorana_cataract": { "enabled": true, "workshop_id": 3838013659, "display_name": "ze_ffxii_ridorana_cataract", "min_players": 6, "cooldown": 4 },
+    "ze_santassination_p":        { "enabled": true, "workshop_id": 3307061089, "display_name": "ze_santassination_p",        "min_players": 8, "cooldown": 5 }
+  }
+}
