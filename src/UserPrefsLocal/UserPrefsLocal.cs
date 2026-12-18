@@ -21,7 +21,7 @@ namespace UserPrefsLocal;
 public sealed class UserPrefsLocalPlugin : BasePlugin
 {
     public override string ModuleName => "CS2Fixes Local User Preferences API";
-    public override string ModuleVersion => "1.0.0";
+    public override string ModuleVersion => "1.0.1";
     public override string ModuleAuthor => "osrsmobiledev";
     public override string ModuleDescription => "Loopback-only JSON persistence and new-player default seeding for cs2f_user_prefs_api (no admin URL ACL required).";
 
@@ -45,7 +45,7 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
 
     public override void Load(bool hotReload)
     {
-        string dataDir = Path.Combine(Server.GameDirectory, "addons", "cs2fixes", "data");
+        string dataDir = Path.Combine(Server.GameDirectory, "csgo", "addons", "cs2fixes", "data");
         Directory.CreateDirectory(dataDir);
 
         _storeFilePath = Path.Combine(dataDir, "user_prefs_local.json");

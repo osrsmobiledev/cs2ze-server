@@ -21,11 +21,13 @@ namespace ItemSpawnGlow;
 public sealed class ItemSpawnGlowPlugin : BasePlugin
 {
     public override string ModuleName => "ZE Unpicked Item Spawn Glow";
-    public override string ModuleVersion => "4.0.0";
+    public override string ModuleVersion => "4.1.0";
     public override string ModuleAuthor => "osrsmobiledev";
-    public override string ModuleDescription => "Renders through-wall EntWatch color glow on unpicked map weapons before first pickup, handing off cleanly to CS2Fixes entwatch_glow 9999.";
+    public override string ModuleDescription => "Renders EntWatch color glow on unpicked map weapons safely (DispatchSpawn before SetModel, settled scan, crash-safe CheckTransmit).";
 
     private const float ScanIntervalSeconds = 0.5f;
+    private const float RoundStartSettleSeconds = 1.5f;
+    private const float TransmitSettleDelaySeconds = 1.0f;
 
     private static readonly JsonDocumentOptions JsoncOptions = new()
     {
@@ -33,7 +35,6 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         AllowTrailingCommas = true
     };
 
-    // Fallback world models if ModelState.ModelName is transiently empty on spawn
     private static readonly Dictionary<string, string> FallbackWeaponModels = new(StringComparer.OrdinalIgnoreCase)
     {
         ["weapon_elite"]        = "weapons/models/elite/weapon_pist_elite.vmdl",
@@ -69,6 +70,7 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         public string ItemName { get; init; } = string.Empty;
         public string ModelUsed { get; init; } = string.Empty;
         public GlowAttachMode ModeUsed { get; init; }
+        public float TransmitReadyAt { get; init; }
         public CDynamicProp? Relay { get; init; }
         public CDynamicProp Glow { get; init; } = null!;
     }
@@ -79,6 +81,8 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
 
     private Timer? _scanTimer;
     private GlowAttachMode _attachMode = GlowAttachMode.RelayFollow;
+    private bool _forceTransmit; // Off by default to guarantee zero WriteEnterPVS crashes
+    private float _scanAllowedAt;
     private string _loadedMapName = string.Empty;
     private string _resolvedEntWatchPath = string.Empty;
     private bool _debugLogging;
@@ -86,7 +90,6 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
     public override void Load(bool hotReload)
     {
         RegisterListener<Listeners.OnMapStart>(OnMapStart);
-        RegisterListener<Listeners.OnEntitySpawned>(OnEntitySpawned);
         RegisterListener<Listeners.CheckTransmit>(OnCheckTransmit);
 
         RegisterEventHandler<EventRoundStart>(OnRoundStart, HookMode.Post);
@@ -98,8 +101,8 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         if (hotReload && !string.IsNullOrWhiteSpace(Server.MapName))
         {
             LoadEntWatchMapColors(Server.MapName);
+            _scanAllowedAt = Server.CurrentTime + 0.5f;
             EnsureScanTimer();
-            Server.NextFrame(ScanAndAttachUnpickedWeapons);
         }
     }
 
@@ -111,7 +114,7 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         _configuredWeapons.Clear();
     }
 
-    [ConsoleCommand("css_glowdebug", "Inspect unpicked EntWatch weapon glows (optional args: all | rescan | mode relay | mode direct | verbose)")]
+    [ConsoleCommand("css_glowdebug", "Inspect unpicked EntWatch weapon glows (args: all | rescan | mode relay | mode direct | transmit on | transmit off | verbose)")]
     [RequiresPermissions("@css/root")]
     public void OnGlowDebugCommand(CCSPlayerController? player, CommandInfo command)
     {
@@ -122,6 +125,13 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         {
             _debugLogging = !_debugLogging;
             ReplyBoth(player, command, $"[GlowDebug] Verbose logging={_debugLogging}");
+            return;
+        }
+
+        if (arg1 == "transmit" && arg2 is "on" or "off")
+        {
+            _forceTransmit = arg2 == "on";
+            ReplyBoth(player, command, $"[GlowDebug] Force CheckTransmit set to {_forceTransmit}.");
             return;
         }
 
@@ -139,6 +149,7 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
             string mapNow = NormalizeMapName(Server.MapName);
             LoadEntWatchMapColors(mapNow);
             RemoveAllGlows();
+            _scanAllowedAt = 0f;
             ScanAndAttachUnpickedWeapons();
             ReplyBoth(player, command, $"[GlowDebug] Reloaded config and re-attached {_activeGlows.Count} active spawn glow(s).");
             return;
@@ -151,10 +162,10 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         int glowRange = GetGlowRange();
         bool teamOnly = IsGlowTeamOnly();
 
-        ReplyBoth(player, command, "================ [ItemSpawnGlow v4.0.0 Debug] ================");
+        ReplyBoth(player, command, "================ [ItemSpawnGlow v4.1.0 Debug] ================");
         ReplyBoth(player, command, $"Map='{currentMap}' | GameDir='{Server.GameDirectory}'");
         ReplyBoth(player, command, $"ResolvedEntWatchFile='{(_resolvedEntWatchPath.Length > 0 ? _resolvedEntWatchPath : "<NOT FOUND>")}'");
-        ReplyBoth(player, command, $"Mode={_attachMode} | ConfigWeapons={_configuredWeapons.Count} | ActiveGlows={_activeGlows.Count} | PickedHandoffs={_everPickedWeaponHandles.Count} | entwatch_glow={glowRange} | entwatch_glow_team={teamOnly}");
+        ReplyBoth(player, command, $"Mode={_attachMode} | ForceTransmit={_forceTransmit} | ConfigWeapons={_configuredWeapons.Count} | ActiveGlows={_activeGlows.Count} | PickedHandoffs={_everPickedWeaponHandles.Count} | entwatch_glow={glowRange} | entwatch_glow_team={teamOnly}");
 
         if (_configuredWeapons.Count > 0)
         {
@@ -226,6 +237,7 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         RemoveAllGlows();
         _everPickedWeaponHandles.Clear();
         LoadEntWatchMapColors(mapName);
+        _scanAllowedAt = Server.CurrentTime + RoundStartSettleSeconds;
         EnsureScanTimer();
     }
 
@@ -238,10 +250,10 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         if (!string.Equals(_loadedMapName, currentMap, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(currentMap))
             LoadEntWatchMapColors(currentMap);
 
+        _scanAllowedAt = Server.CurrentTime + RoundStartSettleSeconds;
         if (_scanTimer == null)
             EnsureScanTimer();
 
-        Server.NextFrame(ScanAndAttachUnpickedWeapons);
         return HookResult.Continue;
     }
 
@@ -249,24 +261,6 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
     {
         RemoveAllGlows();
         return HookResult.Continue;
-    }
-
-    private void OnEntitySpawned(CEntityInstance entity)
-    {
-        if (_configuredWeapons.Count == 0 || entity == null || !entity.IsValid)
-            return;
-
-        if (!entity.DesignerName.StartsWith("weapon_", StringComparison.OrdinalIgnoreCase))
-            return;
-
-        uint entIndex = entity.Index;
-        IntPtr entHandle = entity.Handle;
-        Server.NextFrame(() =>
-        {
-            var wep = Utilities.GetEntityFromIndex<CBaseEntity>((int)entIndex);
-            if (wep != null && wep.IsValid && wep.Handle == entHandle)
-                TryAttachGlowToWeapon(wep);
-        });
     }
 
     private HookResult OnWeaponOutputPickup(CEntityIOOutput output, string name, CEntityInstance activator, CEntityInstance caller, CVariant value, float delay)
@@ -288,9 +282,10 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
 
     private void OnCheckTransmit(CCheckTransmitInfoList infoList)
     {
-        if (_activeGlows.Count == 0)
+        if (!_forceTransmit || _activeGlows.Count == 0)
             return;
 
+        float now = Server.CurrentTime;
         foreach ((CCheckTransmitInfo info, CCSPlayerController? player) in infoList)
         {
             if (player == null || !player.IsValid || player.IsBot || player.IsHLTV)
@@ -298,10 +293,16 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
 
             foreach (var entry in _activeGlows.Values)
             {
-                var wep = Utilities.GetEntityFromIndex<CBaseEntity>((int)entry.WeaponIndex);
-                if (wep == null || !wep.IsValid || wep.Handle != entry.WeaponHandle || !entry.Glow.IsValid)
+                if (now < entry.TransmitReadyAt)
                     continue;
 
+                var wep = Utilities.GetEntityFromIndex<CBaseEntity>((int)entry.WeaponIndex);
+                if (wep == null || !wep.IsValid || wep.Handle != entry.WeaponHandle)
+                    continue;
+                if (wep.OwnerEntity.IsValid && wep.OwnerEntity.Value != null)
+                    continue;
+                if (!entry.Glow.IsValid)
+                    continue;
                 if (entry.Relay != null && !entry.Relay.IsValid)
                     continue;
 
@@ -331,7 +332,9 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
             return;
 
         CleanupPickedOrInvalidGlows();
-        ScanAndAttachUnpickedWeapons();
+
+        if (Server.CurrentTime >= _scanAllowedAt)
+            ScanAndAttachUnpickedWeapons();
     }
 
     private void ScanAndAttachUnpickedWeapons()
@@ -390,11 +393,12 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
                 if (modelRelay == null || !modelRelay.IsValid)
                     return;
 
-                modelRelay.SetModel(modelName);
+                // CRITICAL: DispatchSpawn() MUST run BEFORE SetModel() so entity exits EF_IN_STAGING_LIST first
                 modelRelay.Spawnflags = 256u;
                 modelRelay.RenderMode = RenderMode_t.kRenderNone;
                 modelRelay.Collision.CollisionGroup = (byte)CollisionGroup.COLLISION_GROUP_NEVER;
                 modelRelay.DispatchSpawn();
+                modelRelay.SetModel(modelName);
                 modelRelay.AcceptInput("DisableShadow");
             }
 
@@ -405,13 +409,13 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
                 return;
             }
 
-            // Keep modelGlow opaque in kRenderNormal (alpha=255) so CS2's outline shader renders GlowType=3 cleanly
-            modelGlow.SetModel(modelName);
+            // CRITICAL: DispatchSpawn() BEFORE SetModel(), opaque kRenderNormal (alpha=255) for CS2 outline shader
             modelGlow.Spawnflags = 256u;
             modelGlow.RenderMode = RenderMode_t.kRenderNormal;
             modelGlow.Render = Color.FromArgb(255, 255, 255, 255);
             modelGlow.Collision.CollisionGroup = (byte)CollisionGroup.COLLISION_GROUP_NEVER;
             modelGlow.DispatchSpawn();
+            modelGlow.SetModel(modelName);
             modelGlow.AcceptInput("DisableShadow");
 
             modelGlow.Glow.GlowColorOverride = Color.FromArgb(255, meta.GlowColor.R, meta.GlowColor.G, meta.GlowColor.B);
@@ -450,6 +454,7 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
                 ItemName = meta.Name,
                 ModelUsed = modelName,
                 ModeUsed = _attachMode,
+                TransmitReadyAt = Server.CurrentTime + TransmitSettleDelaySeconds,
                 Relay = modelRelay,
                 Glow = modelGlow
             };
@@ -512,14 +517,16 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
 
     private void RemoveAllGlows()
     {
-        foreach (var entry in _activeGlows.Values)
+        var entries = new List<GlowProxyEntry>(_activeGlows.Values);
+        _activeGlows.Clear();
+
+        foreach (var entry in entries)
         {
             if (entry.Glow.IsValid)
                 entry.Glow.Remove();
             if (entry.Relay != null && entry.Relay.IsValid)
                 entry.Relay.Remove();
         }
-        _activeGlows.Clear();
     }
 
     private void LoadEntWatchMapColors(string rawMapName)
@@ -689,7 +696,6 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
             return Color.FromArgb(255, pr, pg, pb);
         }
 
-        // Complete 19-alias GFL / CS2Fixes EntWatch color table
         return key switch
         {
             "darkred" => Color.FromArgb(255, 190, 20, 20),

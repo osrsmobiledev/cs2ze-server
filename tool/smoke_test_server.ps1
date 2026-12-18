@@ -296,7 +296,7 @@ try {
 
     # Scan console.log for fatal errors / DB errors
     $logLines = Get-Content $consoleLog -ErrorAction SilentlyContinue
-    $fatalLines = @($logLines | Where-Object { $_ -match 'Unhandled exception|Failed to load plugin|MySqlException|Access denied for user' })
+    $fatalLines = @($logLines | Where-Object { $_ -match 'Unhandled exception|Failed to load plugin|MySqlException|Access denied for user|Assertion Failed|EF_IN_STAGING_LIST|WriteEnterPVS' })
     Add-Check "Zero Unhandled Plugin/DB Errors in console.log" ($fatalLines.Count -eq 0) $(if ($fatalLines.Count -gt 0) { $fatalLines[0] } else { "Clean" })
 }
 finally {
