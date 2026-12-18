@@ -26,9 +26,19 @@
       "pattern": "^\\s*sv_pure\\b"
     },
     {
+      "name": "Cheat-Flagged Infinite Ammo in Server Config (Use cs2f_infinite_reserve_ammo)",
+      "scope": "cfg",
+      "pattern": "^\\s*sv_infinite_ammo\\s+[12]\\b"
+    },
+    {
       "name": "Map-Placed Weapons Disabled",
       "scope": "cfg",
       "pattern": "^\\s*mp_weapons_allow_map_placed\\s+0\\b"
+    },
+    {
+      "name": "Match Clinch Enabled (Premature ZE Map End)",
+      "scope": "cfg",
+      "pattern": "^\\s*mp_match_can_clinch\\s+1\\b"
     },
     {
       "name": "Game Ban Blocker Disabled",
@@ -49,6 +59,21 @@
       "name": "Particle Messages Blocked (Hides Item Effects)",
       "scope": "cs2fixes_cfg",
       "pattern": "^\\s*cs2f_block_particle_msgs\\s+1\\b"
+    },
+    {
+      "name": "Required Production EntWatch/Ammo/HUD Invariant Disabled",
+      "scope": "cs2fixes_cfg",
+      "pattern": "^\\s*(entwatch_enable|entwatch_hud|cs2f_infinite_reserve_ammo|cs2f_disable_hud_outside_round)\\s+0\\b"
+    },
+    {
+      "name": "Required EntWatch Glow Disabled or Team-Restricted",
+      "scope": "cs2fixes_cfg",
+      "pattern": "^\\s*(entwatch_glow\\s+0|entwatch_glow_team\\s+1)\\b"
+    },
+    {
+      "name": "UserPrefs REST Endpoint Missing Trailing Slash",
+      "scope": "cs2fixes_cfg",
+      "pattern": "^\\s*cs2f_user_prefs_api\\s+\"https?://[^\"]+[^/]\""
     },
     {
       "name": "Mount Download Loop Risk",
@@ -74,6 +99,26 @@
       "name": "Unsafe Command String Interpolation",
       "scope": "csharp",
       "pattern": "Server\\.ExecuteCommand\\s*\\(\\s*\\$\""
+    },
+    {
+      "name": "Server.GameDirectory Missing csgo Subdirectory",
+      "scope": "csharp",
+      "pattern": "Path\\.Combine\\s*\\(\\s*Server\\.GameDirectory\\s*,\\s*\"addons\""
+    },
+    {
+      "name": "Obsolete Non-Generic ConVar.Find (Use ConVar<T>.Find in CSSharp 1.0.381)",
+      "scope": "csharp",
+      "pattern": "\\bConVar\\.Find\\s*\\("
+    },
+    {
+      "name": "Unsupported RenderMode_t Enum in CSSharp 1.0.381",
+      "scope": "csharp",
+      "pattern": "RenderMode_t\\.(?!kRenderNormal\\b|kRenderTransAlpha\\b|kRenderNone\\b)\\w+"
+    },
+    {
+      "name": "Hardcoded MariaDB Password in Tooling Script",
+      "scope": "tool_ps1",
+      "pattern": "(mariadb-?admin|mysqladmin)[^\\r\\n]*\\s\"?-p(?!\\$|<REDACTED)[^\\s\"']+"
     }
   ]
 }

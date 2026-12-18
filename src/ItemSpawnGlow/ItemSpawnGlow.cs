@@ -13,17 +13,18 @@ using CounterStrikeSharp.API.Modules.Commands;
 using CounterStrikeSharp.API.Modules.Cvars;
 using CounterStrikeSharp.API.Modules.Entities.Constants;
 using CounterStrikeSharp.API.Modules.Timers;
+using CounterStrikeSharp.API.Modules.Utils;
 using Timer = CounterStrikeSharp.API.Modules.Timers.Timer;
 
 namespace ItemSpawnGlow;
 
-[MinimumApiVersion(369)]
+[MinimumApiVersion(381)]
 public sealed class ItemSpawnGlowPlugin : BasePlugin
 {
     public override string ModuleName => "ZE Unpicked Item Spawn Glow";
-    public override string ModuleVersion => "4.1.0";
+    public override string ModuleVersion => "4.2.0";
     public override string ModuleAuthor => "osrsmobiledev";
-    public override string ModuleDescription => "Renders EntWatch color glow on unpicked map weapons safely (DispatchSpawn before SetModel, settled scan, crash-safe CheckTransmit).";
+    public override string ModuleDescription => "Renders EntWatch color glow on unpicked map weapons safely (EntityHandle.Raw tracking, DispatchSpawn before SetModel, settled scan, zero obsolete ConVar.Find).";
 
     private const float ScanIntervalSeconds = 0.5f;
     private const float RoundStartSettleSeconds = 1.5f;
@@ -65,19 +66,21 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
     private sealed class GlowProxyEntry
     {
         public uint WeaponIndex { get; init; }
-        public IntPtr WeaponHandle { get; init; }
+        public uint WeaponRawHandle { get; init; }
         public string HammerId { get; init; } = string.Empty;
         public string ItemName { get; init; } = string.Empty;
         public string ModelUsed { get; init; } = string.Empty;
         public GlowAttachMode ModeUsed { get; init; }
         public float TransmitReadyAt { get; init; }
-        public CDynamicProp? Relay { get; init; }
-        public CDynamicProp Glow { get; init; } = null!;
+        public uint RelayIndex { get; init; }
+        public uint RelayRawHandle { get; init; }
+        public uint GlowIndex { get; init; }
+        public uint GlowRawHandle { get; init; }
     }
 
     private readonly Dictionary<string, TrackedItemMeta> _configuredWeapons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<uint, GlowProxyEntry> _activeGlows = new();
-    private readonly HashSet<IntPtr> _everPickedWeaponHandles = new();
+    private readonly HashSet<uint> _everPickedWeaponRawHandles = new();
 
     private Timer? _scanTimer;
     private GlowAttachMode _attachMode = GlowAttachMode.RelayFollow;
@@ -110,7 +113,7 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
     {
         StopScanTimer();
         RemoveAllGlows();
-        _everPickedWeaponHandles.Clear();
+        _everPickedWeaponRawHandles.Clear();
         _configuredWeapons.Clear();
     }
 
@@ -118,6 +121,12 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
     [RequiresPermissions("@css/root")]
     public void OnGlowDebugCommand(CCSPlayerController? player, CommandInfo command)
     {
+        if (player != null && (!player.IsValid || !AdminManager.PlayerHasPermissions(player, "@css/root")))
+        {
+            command.ReplyToCommand("[GlowDebug] @css/root permission required.");
+            return;
+        }
+
         string arg1 = command.ArgCount >= 2 ? command.GetArg(1).Trim().ToLowerInvariant() : string.Empty;
         string arg2 = command.ArgCount >= 3 ? command.GetArg(2).Trim().ToLowerInvariant() : string.Empty;
 
@@ -162,10 +171,10 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         int glowRange = GetGlowRange();
         bool teamOnly = IsGlowTeamOnly();
 
-        ReplyBoth(player, command, "================ [ItemSpawnGlow v4.1.0 Debug] ================");
+        ReplyBoth(player, command, "================ [ItemSpawnGlow v4.2.0 Debug] ================");
         ReplyBoth(player, command, $"Map='{currentMap}' | GameDir='{Server.GameDirectory}'");
         ReplyBoth(player, command, $"ResolvedEntWatchFile='{(_resolvedEntWatchPath.Length > 0 ? _resolvedEntWatchPath : "<NOT FOUND>")}'");
-        ReplyBoth(player, command, $"Mode={_attachMode} | ForceTransmit={_forceTransmit} | ConfigWeapons={_configuredWeapons.Count} | ActiveGlows={_activeGlows.Count} | PickedHandoffs={_everPickedWeaponHandles.Count} | entwatch_glow={glowRange} | entwatch_glow_team={teamOnly}");
+        ReplyBoth(player, command, $"Mode={_attachMode} | ForceTransmit={_forceTransmit} | ConfigWeapons={_configuredWeapons.Count} | ActiveGlows={_activeGlows.Count} | PickedHandoffs={_everPickedWeaponRawHandles.Count} | entwatch_glow={glowRange} | entwatch_glow_team={teamOnly}");
 
         if (_configuredWeapons.Count > 0)
         {
@@ -185,15 +194,18 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         {
             foreach (var entry in _activeGlows.Values)
             {
-                var wep = Utilities.GetEntityFromIndex<CBaseEntity>((int)entry.WeaponIndex);
-                string posStr = wep != null && wep.IsValid && wep.AbsOrigin is { } o
+                var wep = ResolveEntityByRawHandle<CBaseEntity>(entry.WeaponIndex, entry.WeaponRawHandle);
+                string posStr = wep != null && wep.AbsOrigin is { } o
                     ? $"({o.X:F0},{o.Y:F0},{o.Z:F0})"
                     : "(invalid)";
-                string relayStr = entry.Relay != null && entry.Relay.IsValid
-                    ? $"relayIdx={entry.Relay.Index}(rm={entry.Relay.RenderMode})"
+                var relay = entry.RelayRawHandle != 0
+                    ? ResolveEntityByRawHandle<CDynamicProp>(entry.RelayIndex, entry.RelayRawHandle)
+                    : null;
+                string relayStr = relay != null
+                    ? $"relayIdx={relay.Index}(rm={relay.RenderMode})"
                     : "relay=NONE";
-                var g = entry.Glow;
-                string glowStr = g.IsValid
+                var g = ResolveEntityByRawHandle<CDynamicProp>(entry.GlowIndex, entry.GlowRawHandle);
+                string glowStr = g != null
                     ? $"glowIdx={g.Index} rm={g.RenderMode} rgba=({g.Render.A},{g.Render.R},{g.Render.G},{g.Render.B}) type={g.Glow.GlowType} team={g.Glow.GlowTeam} range={g.Glow.GlowRange} min={g.Glow.GlowRangeMin} glowing={g.Glow.Glowing} ovr=({g.Glow.GlowColorOverride.A},{g.Glow.GlowColorOverride.R},{g.Glow.GlowColorOverride.G},{g.Glow.GlowColorOverride.B})"
                     : "glow=INVALID";
 
@@ -224,8 +236,8 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
             string skelModel = wep.CBodyComponent?.SceneNode?.GetSkeletonInstance()?.ModelState?.ModelName ?? "<empty>";
             string ownerText = owned ? $"OWNED(idx={wep.OwnerEntity.Value!.Index})" : "UNPICKED";
             bool hasProxy = _activeGlows.ContainsKey(wep.Index);
-            bool handedOff = _everPickedWeaponHandles.Contains(wep.Handle);
-            ReplyBoth(player, command, $"  wepIdx={wep.Index} class={wep.DesignerName} hid='{hid}' matched={matched} {ownerText} proxy={hasProxy} handedOff={handedOff} skelModel='{skelModel}'");
+            bool handedOff = _everPickedWeaponRawHandles.Contains(wep.EntityHandle.Raw);
+            ReplyBoth(player, command, $"  wepIdx={wep.Index} raw={wep.EntityHandle.Raw} class={wep.DesignerName} hid='{hid}' matched={matched} {ownerText} proxy={hasProxy} handedOff={handedOff} skelModel='{skelModel}'");
             shown++;
             if (showAll && shown >= 35)
                 break;
@@ -234,8 +246,11 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
 
     private void OnMapStart(string mapName)
     {
-        RemoveAllGlows();
-        _everPickedWeaponHandles.Clear();
+        // Entities from the previous map have already been destroyed by the engine;
+        // never dereference or Remove() stale handles across map transitions.
+        StopScanTimer();
+        _activeGlows.Clear();
+        _everPickedWeaponRawHandles.Clear();
         LoadEntWatchMapColors(mapName);
         _scanAllowedAt = Server.CurrentTime + RoundStartSettleSeconds;
         EnsureScanTimer();
@@ -244,7 +259,7 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
     private HookResult OnRoundStart(EventRoundStart @event, GameEventInfo info)
     {
         RemoveAllGlows();
-        _everPickedWeaponHandles.Clear();
+        _everPickedWeaponRawHandles.Clear();
 
         string currentMap = NormalizeMapName(Server.MapName);
         if (!string.Equals(_loadedMapName, currentMap, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(currentMap))
@@ -268,7 +283,7 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         if (caller != null && caller.IsValid && _activeGlows.ContainsKey(caller.Index))
         {
             LogDebug($"OnPlayerPickup handoff for weapon idx={caller.Index} -> removing spawn glow so CS2Fixes entwatch_glow takes over.");
-            HandoffWeaponToCs2Fixes(caller.Index, caller.Handle);
+            HandoffWeaponToCs2Fixes(caller.Index, caller.EntityHandle.Raw);
         }
         return HookResult.Continue;
     }
@@ -296,20 +311,26 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
                 if (now < entry.TransmitReadyAt)
                     continue;
 
-                var wep = Utilities.GetEntityFromIndex<CBaseEntity>((int)entry.WeaponIndex);
-                if (wep == null || !wep.IsValid || wep.Handle != entry.WeaponHandle)
-                    continue;
-                if (wep.OwnerEntity.IsValid && wep.OwnerEntity.Value != null)
-                    continue;
-                if (!entry.Glow.IsValid)
-                    continue;
-                if (entry.Relay != null && !entry.Relay.IsValid)
+                var wep = ResolveEntityByRawHandle<CBaseEntity>(entry.WeaponIndex, entry.WeaponRawHandle);
+                if (wep == null || (wep.OwnerEntity.IsValid && wep.OwnerEntity.Value != null))
                     continue;
 
+                var glow = ResolveEntityByRawHandle<CDynamicProp>(entry.GlowIndex, entry.GlowRawHandle);
+                if (glow == null)
+                    continue;
+
+                CDynamicProp? relay = null;
+                if (entry.RelayRawHandle != 0)
+                {
+                    relay = ResolveEntityByRawHandle<CDynamicProp>(entry.RelayIndex, entry.RelayRawHandle);
+                    if (relay == null)
+                        continue;
+                }
+
                 info.TransmitEntities.Add(wep);
-                if (entry.Relay != null)
-                    info.TransmitEntities.Add(entry.Relay);
-                info.TransmitEntities.Add(entry.Glow);
+                if (relay != null)
+                    info.TransmitEntities.Add(relay);
+                info.TransmitEntities.Add(glow);
             }
         }
     }
@@ -322,8 +343,12 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
 
     private void StopScanTimer()
     {
-        _scanTimer?.Kill();
-        _scanTimer = null;
+        if (_scanTimer != null)
+        {
+            try { _scanTimer.Kill(); } catch { }
+            Timers.Remove(_scanTimer);
+            _scanTimer = null;
+        }
     }
 
     private void OnPeriodicScan()
@@ -347,7 +372,7 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
             if (ent == null || !ent.IsValid || !ent.DesignerName.StartsWith("weapon_", StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            if (_activeGlows.ContainsKey(ent.Index) || _everPickedWeaponHandles.Contains(ent.Handle))
+            if (_activeGlows.ContainsKey(ent.Index) || _everPickedWeaponRawHandles.Contains(ent.EntityHandle.Raw))
                 continue;
 
             var wep = ent.As<CBaseEntity>();
@@ -358,12 +383,19 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
 
     private void TryAttachGlowToWeapon(CBaseEntity weapon)
     {
-        if (!weapon.IsValid || _activeGlows.ContainsKey(weapon.Index) || _everPickedWeaponHandles.Contains(weapon.Handle))
+        if (!weapon.IsValid)
+            return;
+
+        uint weaponRaw = weapon.EntityHandle.Raw;
+        if (weaponRaw == 0 || weaponRaw == Utilities.InvalidEHandleIndex)
+            return;
+
+        if (_activeGlows.ContainsKey(weapon.Index) || _everPickedWeaponRawHandles.Contains(weaponRaw))
             return;
 
         if (weapon.OwnerEntity.IsValid && weapon.OwnerEntity.Value != null)
         {
-            _everPickedWeaponHandles.Add(weapon.Handle);
+            _everPickedWeaponRawHandles.Add(weaponRaw);
             return;
         }
 
@@ -387,6 +419,9 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
 
         try
         {
+            var wepOrigin = weapon.AbsOrigin;
+            var wepRotation = weapon.AbsRotation;
+
             if (_attachMode == GlowAttachMode.RelayFollow)
             {
                 modelRelay = Utilities.CreateEntityByName<CDynamicProp>("prop_dynamic");
@@ -398,8 +433,11 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
                 modelRelay.RenderMode = RenderMode_t.kRenderNone;
                 modelRelay.Collision.CollisionGroup = (byte)CollisionGroup.COLLISION_GROUP_NEVER;
                 modelRelay.DispatchSpawn();
+                if (wepOrigin != null)
+                    modelRelay.Teleport(wepOrigin, wepRotation, Vector.Zero);
                 modelRelay.SetModel(modelName);
                 modelRelay.AcceptInput("DisableShadow");
+                Utilities.SetStateChanged(modelRelay, "CBaseModelEntity", "m_nRenderMode");
             }
 
             modelGlow = Utilities.CreateEntityByName<CDynamicProp>("prop_dynamic");
@@ -415,6 +453,8 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
             modelGlow.Render = Color.FromArgb(255, 255, 255, 255);
             modelGlow.Collision.CollisionGroup = (byte)CollisionGroup.COLLISION_GROUP_NEVER;
             modelGlow.DispatchSpawn();
+            if (wepOrigin != null)
+                modelGlow.Teleport(wepOrigin, wepRotation, Vector.Zero);
             modelGlow.SetModel(modelName);
             modelGlow.AcceptInput("DisableShadow");
 
@@ -449,14 +489,16 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
             _activeGlows[weapon.Index] = new GlowProxyEntry
             {
                 WeaponIndex = weapon.Index,
-                WeaponHandle = weapon.Handle,
+                WeaponRawHandle = weaponRaw,
                 HammerId = hammerId,
                 ItemName = meta.Name,
                 ModelUsed = modelName,
                 ModeUsed = _attachMode,
                 TransmitReadyAt = Server.CurrentTime + TransmitSettleDelaySeconds,
-                Relay = modelRelay,
-                Glow = modelGlow
+                RelayIndex = modelRelay != null ? modelRelay.Index : 0u,
+                RelayRawHandle = modelRelay != null ? modelRelay.EntityHandle.Raw : 0u,
+                GlowIndex = modelGlow.Index,
+                GlowRawHandle = modelGlow.EntityHandle.Raw
             };
 
             LogDebug($"Attached {_attachMode} spawn glow to '{meta.Name}' (hid={hammerId}, wepIdx={weapon.Index}, glowIdx={modelGlow.Index}, rgb=({meta.GlowColor.R},{meta.GlowColor.G},{meta.GlowColor.B}), model='{modelName}').");
@@ -477,8 +519,12 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         var toRemove = new List<uint>();
         foreach (var (weaponIdx, entry) in _activeGlows)
         {
-            var wep = Utilities.GetEntityFromIndex<CBaseEntity>((int)weaponIdx);
-            if (wep == null || !wep.IsValid || wep.Handle != entry.WeaponHandle || !entry.Glow.IsValid || (entry.Relay != null && !entry.Relay.IsValid))
+            var wep = ResolveEntityByRawHandle<CBaseEntity>(weaponIdx, entry.WeaponRawHandle);
+            var glow = ResolveEntityByRawHandle<CDynamicProp>(entry.GlowIndex, entry.GlowRawHandle);
+            bool relayMissing = entry.RelayRawHandle != 0 &&
+                                ResolveEntityByRawHandle<CDynamicProp>(entry.RelayIndex, entry.RelayRawHandle) == null;
+
+            if (wep == null || glow == null || relayMissing)
             {
                 toRemove.Add(weaponIdx);
                 continue;
@@ -486,7 +532,7 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
 
             if (wep.OwnerEntity.IsValid && wep.OwnerEntity.Value != null)
             {
-                _everPickedWeaponHandles.Add(wep.Handle);
+                _everPickedWeaponRawHandles.Add(entry.WeaponRawHandle);
                 toRemove.Add(weaponIdx);
             }
         }
@@ -495,10 +541,10 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
             RemoveGlowEntry(idx);
     }
 
-    private void HandoffWeaponToCs2Fixes(uint weaponIndex, IntPtr weaponHandle)
+    private void HandoffWeaponToCs2Fixes(uint weaponIndex, uint weaponRawHandle)
     {
-        if (weaponHandle != IntPtr.Zero)
-            _everPickedWeaponHandles.Add(weaponHandle);
+        if (weaponRawHandle != 0 && weaponRawHandle != Utilities.InvalidEHandleIndex)
+            _everPickedWeaponRawHandles.Add(weaponRawHandle);
         RemoveGlowEntry(weaponIndex);
     }
 
@@ -508,11 +554,7 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
             return;
 
         _activeGlows.Remove(weaponIndex);
-
-        if (entry.Glow.IsValid)
-            entry.Glow.Remove();
-        if (entry.Relay != null && entry.Relay.IsValid)
-            entry.Relay.Remove();
+        RemoveEntryEntities(entry);
     }
 
     private void RemoveAllGlows()
@@ -521,12 +563,33 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         _activeGlows.Clear();
 
         foreach (var entry in entries)
+            RemoveEntryEntities(entry);
+    }
+
+    private static void RemoveEntryEntities(GlowProxyEntry entry)
+    {
+        var glow = ResolveEntityByRawHandle<CDynamicProp>(entry.GlowIndex, entry.GlowRawHandle);
+        if (glow != null)
+            glow.Remove();
+
+        if (entry.RelayRawHandle != 0)
         {
-            if (entry.Glow.IsValid)
-                entry.Glow.Remove();
-            if (entry.Relay != null && entry.Relay.IsValid)
-                entry.Relay.Remove();
+            var relay = ResolveEntityByRawHandle<CDynamicProp>(entry.RelayIndex, entry.RelayRawHandle);
+            if (relay != null)
+                relay.Remove();
         }
+    }
+
+    private static T? ResolveEntityByRawHandle<T>(uint index, uint expectedRawHandle) where T : CEntityInstance
+    {
+        if (index == 0 || expectedRawHandle == 0 || expectedRawHandle == Utilities.InvalidEHandleIndex)
+            return null;
+
+        var ent = Utilities.GetEntityFromIndex<T>((int)index);
+        if (ent == null || !ent.IsValid || ent.EntityHandle.Raw != expectedRawHandle)
+            return null;
+
+        return ent;
     }
 
     private void LoadEntWatchMapColors(string rawMapName)
@@ -559,7 +622,7 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
             foreach (var entry in doc.RootElement.EnumerateArray())
             {
                 string hammerId = NormalizeHammerId(GetStringProp(entry, "hammerid"));
-                if (string.IsNullOrEmpty(hammerId))
+                if (string.IsNullOrEmpty(hammerId) || hammerId == "-1" || hammerId == "0")
                     continue;
 
                 string name = GetStringProp(entry, "name");
@@ -604,12 +667,11 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
 
     private static string ResolveEntWatchDir()
     {
-        string csgoDir = Path.Combine(Server.GameDirectory, "csgo", "addons", "cs2fixes", "configs", "entwatch", "maps");
-        if (Directory.Exists(csgoDir))
-            return csgoDir;
-
-        string directDir = Path.Combine(Server.GameDirectory, "addons", "cs2fixes", "configs", "entwatch", "maps");
-        return Directory.Exists(directDir) ? directDir : csgoDir;
+        string gameDir = Server.GameDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string csgoRoot = gameDir.EndsWith("csgo", StringComparison.OrdinalIgnoreCase)
+            ? gameDir
+            : Path.Combine(gameDir, "csgo");
+        return Path.Combine(csgoRoot, "addons", "cs2fixes", "configs", "entwatch", "maps");
     }
 
     private static string? FindEntWatchMapConfigPath(string mapName)
@@ -650,11 +712,20 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
     {
         try
         {
-            var cvar = ConVar.Find("entwatch_glow");
-            if (cvar != null)
-                return cvar.GetPrimitiveValue<int>();
+            var floatCvar = ConVar<float>.Find("entwatch_glow");
+            if (floatCvar != null)
+                return (int)MathF.Round(floatCvar.Value);
         }
         catch { }
+
+        try
+        {
+            var intCvar = ConVar<int>.Find("entwatch_glow");
+            if (intCvar != null)
+                return intCvar.Value;
+        }
+        catch { }
+
         return 9999;
     }
 
@@ -662,14 +733,20 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
     {
         try
         {
-            var cvar = ConVar.Find("entwatch_glow_team");
-            if (cvar != null)
-            {
-                try { return cvar.GetPrimitiveValue<bool>(); }
-                catch { return cvar.GetPrimitiveValue<int>() != 0; }
-            }
+            var boolCvar = ConVar<bool>.Find("entwatch_glow_team");
+            if (boolCvar != null)
+                return boolCvar.Value;
         }
         catch { }
+
+        try
+        {
+            var intCvar = ConVar<int>.Find("entwatch_glow_team");
+            if (intCvar != null)
+                return intCvar.Value != 0;
+        }
+        catch { }
+
         return false;
     }
 
@@ -699,11 +776,12 @@ public sealed class ItemSpawnGlowPlugin : BasePlugin
         return key switch
         {
             "darkred" => Color.FromArgb(255, 190, 20, 20),
-            "red" or "red2" => Color.FromArgb(255, 255, 55, 55),
+            "red" or "red2" or "fullred" => Color.FromArgb(255, 255, 55, 55),
             "green" => Color.FromArgb(255, 40, 255, 60),
-            "lightgreen" => Color.FromArgb(255, 144, 238, 144),
+            "lightgreen" or "lime" => Color.FromArgb(255, 144, 238, 144),
             "olive" => Color.FromArgb(255, 165, 215, 55),
             "blue" => Color.FromArgb(255, 65, 145, 255),
+            "lightblue" => Color.FromArgb(255, 135, 206, 250),
             "darkblue" => Color.FromArgb(255, 35, 70, 255),
             "team" => Color.FromArgb(255, 110, 195, 255),
             "yellow" => Color.FromArgb(255, 255, 235, 45),

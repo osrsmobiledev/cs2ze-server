@@ -17,13 +17,13 @@ using Timer = CounterStrikeSharp.API.Modules.Timers.Timer;
 
 namespace AmmoFix;
 
-[MinimumApiVersion(369)]
+[MinimumApiVersion(381)]
 public sealed class AmmoFixPlugin : BasePlugin
 {
     public override string ModuleName => "ZE Universal AmmoFix (Clip1)";
-    public override string ModuleVersion => "4.0.0";
+    public override string ModuleVersion => "4.1.0";
     public override string ModuleAuthor => "osrsmobiledev";
-    public override string ModuleDescription => "Universal unlimited Clip1 magazine refill for CS2 ZE Ammo items with 15s live entity trace (css_ammodebug).";
+    public override string ModuleDescription => "Universal unlimited Clip1 magazine refill for CS2 ZE Ammo items with EntWatch event pairing and 15s live entity trace (css_ammodebug).";
 
     private const float DefaultAuraDurationSeconds = 12.0f;
     private const float DefaultAuraRadiusUnits = 400.0f;
@@ -31,6 +31,7 @@ public sealed class AmmoFixPlugin : BasePlugin
     private const float ZoneMaxSafetySeconds = 15.0f;
     private const float SyncTickIntervalSeconds = 0.10f;
     private const float DebugTraceDurationSeconds = 15.0f;
+    private const float DebugTraceMaxDurationSeconds = 30.0f;
 
     private static readonly JsonDocumentOptions JsoncOptions = new()
     {
@@ -46,23 +47,52 @@ public sealed class AmmoFixPlugin : BasePlugin
         "OnPressed", "OnIn", "OnTimer", "OnUser1", "OnUser2"
     };
 
+    private sealed class TriggerHandlerSpec
+    {
+        public string HammerId { get; init; } = string.Empty;
+        public string EventName { get; init; } = string.Empty;
+    }
+
     private sealed class AmmoItemConfig
     {
         public string Name { get; init; } = "Ammo";
         public string WeaponHammerId { get; init; } = string.Empty;
         public HashSet<string> ButtonHandlerIds { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<TriggerHandlerSpec> TriggerHandlers { get; } = new();
         public HashSet<string> TriggerHandlerIds { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> AllHandlerIds { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> CustomEventNames { get; } = new(StringComparer.OrdinalIgnoreCase);
         public float CooldownSeconds { get; set; } = 15.0f;
         public float LastActivatedTime { get; set; } = -9999.0f;
+
+        public bool MatchesTriggerHandler(string hammerId, string outputName)
+        {
+            for (int i = 0; i < TriggerHandlers.Count; i++)
+            {
+                var spec = TriggerHandlers[i];
+                if (!spec.HammerId.Equals(hammerId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (string.IsNullOrEmpty(spec.EventName))
+                {
+                    if (!outputName.Equals("OnPressed", StringComparison.OrdinalIgnoreCase) &&
+                        !outputName.Equals("OnIn", StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                else if (spec.EventName.Equals(outputName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     private sealed class ActiveAura
     {
         public string ItemName { get; init; } = "Ammo";
         public uint AnchorEntityIndex { get; init; }
-        public IntPtr AnchorEntityHandle { get; init; }
+        public uint AnchorEntityRawHandle { get; init; }
         public float FallbackX { get; set; }
         public float FallbackY { get; set; }
         public float FallbackZ { get; set; }
@@ -73,6 +103,7 @@ public sealed class AmmoFixPlugin : BasePlugin
     private sealed class ActiveZoneState
     {
         public uint TriggerIndex { get; init; }
+        public uint TriggerRawHandle { get; init; }
         public Dictionary<int, float> PlayerSlotExpirations { get; } = new();
     }
 
@@ -88,11 +119,11 @@ public sealed class AmmoFixPlugin : BasePlugin
     private string _loadedMapName = string.Empty;
     private string _resolvedEntWatchPath = string.Empty;
 
-    // 15-second live trace state for css_ammodebug (expired inside _syncTimer to avoid one-shot timer leaks)
     private EntityIO.EntityOutputHandler? _debugWildcardHandler;
     private bool _debugTraceActive;
     private float _debugTraceStartedAt;
     private float _debugTraceExpiresAt;
+    private float _debugTraceHardDeadline;
     private int _debugTraceAdminSlot = -1;
     private int _debugTraceEventCount;
 
@@ -142,6 +173,12 @@ public sealed class AmmoFixPlugin : BasePlugin
     [RequiresPermissions("@css/root")]
     public void OnAmmoDebugCommand(CCSPlayerController? player, CommandInfo command)
     {
+        if (player != null && (!player.IsValid || !AdminManager.PlayerHasPermissions(player, "@css/root")))
+        {
+            command.ReplyToCommand("[AmmoDebug] @css/root permission required.");
+            return;
+        }
+
         string arg = command.ArgCount >= 2 ? command.GetArg(1).Trim().ToLowerInvariant() : string.Empty;
 
         if (arg == "stop")
@@ -170,18 +207,19 @@ public sealed class AmmoFixPlugin : BasePlugin
         if (!string.Equals(_loadedMapName, currentMap, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(currentMap))
             LoadEntWatchAmmoConfigs(currentMap);
 
-        ReplyBoth(player, command, "================ [AmmoFix v4.0.0 Debug] ================");
+        ReplyBoth(player, command, "================ [AmmoFix v4.1.0 Debug] ================");
         ReplyBoth(player, command, $"Map='{currentMap}' | GameDir='{Server.GameDirectory}'");
         ReplyBoth(player, command, $"ResolvedEntWatchFile='{(_resolvedEntWatchPath.Length > 0 ? _resolvedEntWatchPath : "<NOT FOUND>")}'");
-        ReplyBoth(player, command, $"ConfiguredAmmoItems={_ammoItems.Count} | ActiveAuras={_activeAuras.Count} | ActiveZones={_activeZones.Count} | PulseBuffs={_playerPulseBuffUntil.Count}");
+        ReplyBoth(player, command, $"ConfiguredAmmoItems={_ammoItems.Count} | ActiveAuras={_activeAuras.Count} | ActiveZones={_activeZones.Count} | PulseBuffs={_playerPulseBuffUntil.Count} | DynHooks={_dynamicOutputHooks.Count}");
 
         foreach (var item in _ammoItems)
         {
             var wep = FindWeaponByHammerId(item.WeaponHammerId);
             string wepState = wep != null && wep.IsValid
-                ? $"FOUND idx={wep.Index} class={wep.DesignerName} owner={(wep.OwnerEntity.IsValid && wep.OwnerEntity.Value != null ? wep.OwnerEntity.Value.Index.ToString() : "NONE")}"
+                ? $"FOUND idx={wep.Index} raw={wep.EntityHandle.Raw} class={wep.DesignerName} owner={(wep.OwnerEntity.IsValid && wep.OwnerEntity.Value != null ? wep.OwnerEntity.Value.Index.ToString() : "NONE")}"
                 : "NOT SPAWNED YET";
-            ReplyBoth(player, command, $"  Item='{item.Name}' wepHid='{item.WeaponHammerId}' ({wepState}) buttons=[{string.Join(",", item.ButtonHandlerIds)}] triggers=[{string.Join(",", item.TriggerHandlerIds)}] cd={item.CooldownSeconds}s");
+            string trigDesc = string.Join(",", item.TriggerHandlers.Select(t => $"{t.HammerId}:{(string.IsNullOrEmpty(t.EventName) ? "*" : t.EventName)}"));
+            ReplyBoth(player, command, $"  Item='{item.Name}' wepHid='{item.WeaponHammerId}' ({wepState}) buttons=[{string.Join(",", item.ButtonHandlerIds)}] triggers=[{trigDesc}] cd={item.CooldownSeconds}s");
         }
 
         int gpeCount = 0;
@@ -232,6 +270,7 @@ public sealed class AmmoFixPlugin : BasePlugin
     private void OnMapStart(string mapName)
     {
         StopDebugTrace("Map changed");
+        StopSyncTimer();
         ResetRuntimeState();
         LoadEntWatchAmmoConfigs(mapName);
         EnsureSyncTimer();
@@ -278,8 +317,12 @@ public sealed class AmmoFixPlugin : BasePlugin
 
     private void StopSyncTimer()
     {
-        _syncTimer?.Kill();
-        _syncTimer = null;
+        if (_syncTimer != null)
+        {
+            try { _syncTimer.Kill(); } catch { }
+            Timers.Remove(_syncTimer);
+            _syncTimer = null;
+        }
     }
 
     private void ResetRuntimeState()
@@ -296,6 +339,7 @@ public sealed class AmmoFixPlugin : BasePlugin
         _debugTraceAdminSlot = adminSlot;
         _debugTraceStartedAt = Server.CurrentTime;
         _debugTraceExpiresAt = _debugTraceStartedAt + DebugTraceDurationSeconds;
+        _debugTraceHardDeadline = _debugTraceStartedAt + DebugTraceMaxDurationSeconds;
         _debugTraceEventCount = 0;
 
         _debugWildcardHandler = OnDebugWildcardOutput;
@@ -367,7 +411,7 @@ public sealed class AmmoFixPlugin : BasePlugin
             : "null";
 
         if (!string.IsNullOrEmpty(hid) && _handlerToItem.ContainsKey(hid))
-            _debugTraceExpiresAt = MathF.Max(_debugTraceExpiresAt, Server.CurrentTime + DebugTraceDurationSeconds);
+            _debugTraceExpiresAt = MathF.Min(_debugTraceHardDeadline, MathF.Max(_debugTraceExpiresAt, Server.CurrentTime + 5.0f));
 
         EmitDebugLine($"[AmmoDebug +{elapsed:F2}s] {cls} idx={caller.Index} hid='{hid}' name='{targetName}' OUT='{outName}' act={actDesc} delay={delay:F2}", _debugTraceAdminSlot);
         return HookResult.Continue;
@@ -412,6 +456,9 @@ public sealed class AmmoFixPlugin : BasePlugin
                     continue;
 
                 string weaponHammerId = NormalizeHammerId(GetStringProp(entry, "hammerid"));
+                if (weaponHammerId == "-1" || weaponHammerId == "0")
+                    continue;
+
                 var config = new AmmoItemConfig
                 {
                     Name = !string.IsNullOrWhiteSpace(name) ? name : shortname,
@@ -434,7 +481,10 @@ public sealed class AmmoFixPlugin : BasePlugin
                         _handlerToItem[hid] = config;
 
                         string type = GetStringProp(h, "type");
-                        string eventName = GetStringProp(h, "eventname");
+                        // CS2Fixes EntWatch configs use "event" (fallback to "eventname" for legacy variants)
+                        string eventName = GetStringProp(h, "event");
+                        if (string.IsNullOrWhiteSpace(eventName))
+                            eventName = GetStringProp(h, "eventname");
 
                         if (h.TryGetProperty("cooldown", out var cdEl) && cdEl.ValueKind == JsonValueKind.Number && cdEl.TryGetSingle(out float cd) && cd > 0f)
                             config.CooldownSeconds = MathF.Max(config.CooldownSeconds, cd);
@@ -445,9 +495,18 @@ public sealed class AmmoFixPlugin : BasePlugin
                                              eventName.Equals("OnIn", StringComparison.OrdinalIgnoreCase));
 
                         if (isButtonType)
+                        {
                             config.ButtonHandlerIds.Add(hid);
+                        }
                         else
+                        {
                             config.TriggerHandlerIds.Add(hid);
+                            config.TriggerHandlers.Add(new TriggerHandlerSpec
+                            {
+                                HammerId = hid,
+                                EventName = eventName
+                            });
+                        }
 
                         if (!string.IsNullOrWhiteSpace(eventName) && !StandardHookedOutputs.Contains(eventName))
                         {
@@ -471,7 +530,7 @@ public sealed class AmmoFixPlugin : BasePlugin
                 _ammoItems.Add(config);
             }
 
-            Console.WriteLine($"[AmmoFix] Loaded '{path}' -> {_ammoItems.Count} Ammo item(s): {string.Join(", ", _ammoItems.Select(a => $"{a.Name}(wep={a.WeaponHammerId},btn=[{string.Join("/", a.ButtonHandlerIds)}],trg=[{string.Join("/", a.TriggerHandlerIds)}],cd={a.CooldownSeconds}s)"))}");
+            Console.WriteLine($"[AmmoFix] Loaded '{path}' -> {_ammoItems.Count} Ammo item(s): {string.Join(", ", _ammoItems.Select(a => $"{a.Name}(wep={a.WeaponHammerId},btn=[{string.Join("/", a.ButtonHandlerIds)}],trg=[{string.Join("/", a.TriggerHandlers.Select(t => $"{t.HammerId}:{t.EventName}"))}],cd={a.CooldownSeconds}s)"))}");
         }
         catch (Exception ex)
         {
@@ -514,9 +573,14 @@ public sealed class AmmoFixPlugin : BasePlugin
         if (player == null)
             return HookResult.Continue;
 
-        if (!_activeZones.TryGetValue(caller.Index, out var zone))
+        uint rawHandle = caller.EntityHandle.Raw;
+        if (!_activeZones.TryGetValue(caller.Index, out var zone) || zone.TriggerRawHandle != rawHandle)
         {
-            zone = new ActiveZoneState { TriggerIndex = caller.Index };
+            zone = new ActiveZoneState
+            {
+                TriggerIndex = caller.Index,
+                TriggerRawHandle = rawHandle
+            };
             _activeZones[caller.Index] = zone;
         }
 
@@ -534,7 +598,7 @@ public sealed class AmmoFixPlugin : BasePlugin
         if (caller == null || !caller.IsValid)
             return HookResult.Continue;
 
-        if (!_activeZones.TryGetValue(caller.Index, out var zone))
+        if (!_activeZones.TryGetValue(caller.Index, out var zone) || zone.TriggerRawHandle != caller.EntityHandle.Raw)
             return HookResult.Continue;
 
         var player = ResolveCtPlayerFromActivator(activator);
@@ -546,8 +610,12 @@ public sealed class AmmoFixPlugin : BasePlugin
 
     private HookResult OnTriggerEndTouchAll(CEntityIOOutput output, string name, CEntityInstance activator, CEntityInstance caller, CVariant value, float delay)
     {
-        if (caller != null && caller.IsValid)
+        if (caller != null && caller.IsValid &&
+            _activeZones.TryGetValue(caller.Index, out var zone) &&
+            zone.TriggerRawHandle == caller.EntityHandle.Raw)
+        {
             _activeZones.Remove(caller.Index);
+        }
 
         return HookResult.Continue;
     }
@@ -560,6 +628,7 @@ public sealed class AmmoFixPlugin : BasePlugin
         var callerBase = caller.As<CBaseEntity>();
         string hammerId = NormalizeHammerId(callerBase?.UniqueHammerID);
         string designer = caller.DesignerName ?? string.Empty;
+        string outputName = name ?? string.Empty;
 
         // Path A: trigger_multiple / trigger_once firing OnTrigger directly for touching players
         if (designer is "trigger_multiple" or "trigger_once")
@@ -573,30 +642,33 @@ public sealed class AmmoFixPlugin : BasePlugin
                     RefillPlayerWeapons(touchingPlayer, logChanges: _debugTraceActive, targetAdminSlot: _debugTraceAdminSlot);
                 }
 
-                if (matchedItem != null && !string.IsNullOrEmpty(hammerId) && matchedItem.TriggerHandlerIds.Contains(hammerId))
-                    TryActivateAura(matchedItem, callerBase, activator, isButtonFallback: false, sourceTag: $"trigger:{hammerId}:{name}");
+                if (matchedItem != null && !string.IsNullOrEmpty(hammerId) && matchedItem.MatchesTriggerHandler(hammerId, outputName))
+                    TryActivateAura(matchedItem, callerBase, activator, isButtonFallback: false, sourceTag: $"trigger:{hammerId}:{outputName}");
             }
             return HookResult.Continue;
         }
 
-        // Path B: EntWatch configured handler (post-filter relay/filter/timer OR owner-verified func_button)
+        // Path B: EntWatch configured handler (event-paired post-filter trigger OR owner-verified button fallback)
         if (!string.IsNullOrEmpty(hammerId) && _handlerToItem.TryGetValue(hammerId, out var item))
         {
-            if (item.TriggerHandlerIds.Contains(hammerId))
+            if (item.MatchesTriggerHandler(hammerId, outputName))
             {
-                TryActivateAura(item, callerBase, activator, isButtonFallback: false, sourceTag: $"handler:{hammerId}:{name}");
+                TryActivateAura(item, callerBase, activator, isButtonFallback: false, sourceTag: $"handler:{hammerId}:{outputName}");
                 return HookResult.Continue;
             }
 
-            if (item.ButtonHandlerIds.Contains(hammerId))
+            // Only allow raw button OnPressed/OnIn fallback when the EntWatch config has no separate post-filter trigger handler
+            if (item.TriggerHandlers.Count == 0 &&
+                item.ButtonHandlerIds.Contains(hammerId) &&
+                (outputName.Equals("OnPressed", StringComparison.OrdinalIgnoreCase) || outputName.Equals("OnIn", StringComparison.OrdinalIgnoreCase)))
             {
                 if (IsActivatorOwnerOfAmmoWeapon(activator, item.WeaponHammerId))
                 {
-                    TryActivateAura(item, callerBase, activator, isButtonFallback: true, sourceTag: $"ownerButton:{hammerId}:{name}");
+                    TryActivateAura(item, callerBase, activator, isButtonFallback: true, sourceTag: $"ownerButton:{hammerId}:{outputName}");
                 }
                 else if (_debugTraceActive)
                 {
-                    EmitDebugLine($"[AmmoFix] Ignored button {hammerId} ({name}): activator is not current owner of weapon {item.WeaponHammerId}.", _debugTraceAdminSlot);
+                    EmitDebugLine($"[AmmoFix] Ignored button {hammerId} ({outputName}): activator is not current owner of weapon {item.WeaponHammerId}.", _debugTraceAdminSlot);
                 }
             }
         }
@@ -607,7 +679,6 @@ public sealed class AmmoFixPlugin : BasePlugin
     private void TryActivateAura(AmmoItemConfig item, CBaseEntity? callerBase, CEntityInstance? activator, bool isButtonFallback, string sourceTag)
     {
         float now = Server.CurrentTime;
-        // Enforce full item cooldown on button fallback so unlocked wait=0 buttons cannot be spammed mid-cooldown
         float guardCooldown = isButtonFallback
             ? MathF.Max(DefaultAuraDurationSeconds, item.CooldownSeconds - 1.0f)
             : MathF.Max(DefaultAuraDurationSeconds, item.CooldownSeconds * 0.5f);
@@ -631,7 +702,7 @@ public sealed class AmmoFixPlugin : BasePlugin
         {
             ItemName = item.Name,
             AnchorEntityIndex = anchor != null && anchor.IsValid ? anchor.Index : 0u,
-            AnchorEntityHandle = anchor != null && anchor.IsValid ? anchor.Handle : IntPtr.Zero,
+            AnchorEntityRawHandle = anchor != null && anchor.IsValid ? anchor.EntityHandle.Raw : Utilities.InvalidEHandleIndex,
             FallbackX = ax,
             FallbackY = ay,
             FallbackZ = az,
@@ -642,7 +713,7 @@ public sealed class AmmoFixPlugin : BasePlugin
         _activeAuras.Add(aura);
 
         if (_debugTraceActive)
-            EmitDebugLine($"[AmmoFix] ACTIVATED {DefaultAuraDurationSeconds:F1}s Clip1 Aura for '{item.Name}' via {sourceTag} (anchorIdx={aura.AnchorEntityIndex}, pos=({ax:F0},{ay:F0},{az:F0}), radius={DefaultAuraRadiusUnits:F0}).", _debugTraceAdminSlot);
+            EmitDebugLine($"[AmmoFix] ACTIVATED {DefaultAuraDurationSeconds:F1}s Clip1 Aura for '{item.Name}' via {sourceTag} (anchorIdx={aura.AnchorEntityIndex}, raw={aura.AnchorEntityRawHandle}, pos=({ax:F0},{ay:F0},{az:F0}), radius={DefaultAuraRadiusUnits:F0}).", _debugTraceAdminSlot);
 
         ApplyAurasAndZonesToAllPlayers();
     }
@@ -679,7 +750,7 @@ public sealed class AmmoFixPlugin : BasePlugin
     private void OnSyncTick()
     {
         if (_debugTraceActive && Server.CurrentTime >= _debugTraceExpiresAt)
-            StopDebugTrace("15s window expired");
+            StopDebugTrace("Trace window expired");
 
         if (_activeAuras.Count == 0 && _activeZones.Count == 0 && _playerPulseBuffUntil.Count == 0)
             return;
@@ -710,7 +781,17 @@ public sealed class AmmoFixPlugin : BasePlugin
             var deadZoneKeys = new List<uint>();
             foreach (var (triggerIdx, zone) in _activeZones)
             {
-                var trigger = Utilities.GetEntityFromIndex<CBaseTrigger>((int)triggerIdx);
+                var baseEnt = Utilities.GetEntityFromIndex<CBaseEntity>((int)triggerIdx);
+                if (baseEnt == null || !baseEnt.IsValid ||
+                    zone.TriggerRawHandle == 0 || zone.TriggerRawHandle == Utilities.InvalidEHandleIndex ||
+                    baseEnt.EntityHandle.Raw != zone.TriggerRawHandle ||
+                    baseEnt.DesignerName is not ("trigger_multiple" or "trigger_once"))
+                {
+                    deadZoneKeys.Add(triggerIdx);
+                    continue;
+                }
+
+                var trigger = baseEnt.As<CBaseTrigger>();
                 if (trigger == null || !trigger.IsValid || trigger.Disabled)
                 {
                     deadZoneKeys.Add(triggerIdx);
@@ -778,11 +859,13 @@ public sealed class AmmoFixPlugin : BasePlugin
                 float ay = aura.FallbackY;
                 float az = aura.FallbackZ;
 
-                if (aura.AnchorEntityIndex > 0)
+                if (aura.AnchorEntityIndex > 0 &&
+                    aura.AnchorEntityRawHandle != 0 &&
+                    aura.AnchorEntityRawHandle != Utilities.InvalidEHandleIndex)
                 {
                     var anchor = Utilities.GetEntityFromIndex<CBaseEntity>((int)aura.AnchorEntityIndex);
                     if (anchor != null && anchor.IsValid &&
-                        (aura.AnchorEntityHandle == IntPtr.Zero || anchor.Handle == aura.AnchorEntityHandle) &&
+                        anchor.EntityHandle.Raw == aura.AnchorEntityRawHandle &&
                         TryGetEntityPosition(anchor, out float cx, out float cy, out float cz))
                     {
                         ax = cx; ay = cy; az = cz;
@@ -923,12 +1006,11 @@ public sealed class AmmoFixPlugin : BasePlugin
 
     private static string ResolveEntWatchDir()
     {
-        string csgoDir = Path.Combine(Server.GameDirectory, "csgo", "addons", "cs2fixes", "configs", "entwatch", "maps");
-        if (Directory.Exists(csgoDir))
-            return csgoDir;
-
-        string directDir = Path.Combine(Server.GameDirectory, "addons", "cs2fixes", "configs", "entwatch", "maps");
-        return Directory.Exists(directDir) ? directDir : csgoDir;
+        string gameDir = Server.GameDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string csgoRoot = gameDir.EndsWith("csgo", StringComparison.OrdinalIgnoreCase)
+            ? gameDir
+            : Path.Combine(gameDir, "csgo");
+        return Path.Combine(csgoRoot, "addons", "cs2fixes", "configs", "entwatch", "maps");
     }
 
     private static string? FindEntWatchMapConfigPath(string mapName)

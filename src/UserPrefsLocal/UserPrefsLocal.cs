@@ -17,15 +17,18 @@ using CounterStrikeSharp.API.Modules.Commands;
 
 namespace UserPrefsLocal;
 
-[MinimumApiVersion(369)]
+[MinimumApiVersion(381)]
 public sealed class UserPrefsLocalPlugin : BasePlugin
 {
     public override string ModuleName => "CS2Fixes Local User Preferences API";
-    public override string ModuleVersion => "1.0.2";
+    public override string ModuleVersion => "1.0.3";
     public override string ModuleAuthor => "osrsmobiledev";
     public override string ModuleDescription => "Loopback-only JSON persistence and new-player default seeding for cs2f_user_prefs_api (no admin URL ACL required).";
 
     private const int ListenPort = 8787;
+    private const int RequestTimeoutMs = 3000;
+    private const int MaxRequestBytes = 65536;
+
     private static readonly Regex SteamId64Regex = new(@"(7656119\d{10})", RegexOptions.Compiled);
 
     private static readonly JsonSerializerOptions JsonOutOptions = new()
@@ -41,11 +44,15 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
     private string _defaultsFilePath = string.Empty;
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
-    private bool _debugLogging = true;
+    private bool _debugLogging;
 
     public override void Load(bool hotReload)
     {
-        string dataDir = Path.Combine(Server.GameDirectory, "csgo", "addons", "cs2fixes", "data");
+        string gameDir = Server.GameDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string csgoRoot = gameDir.EndsWith("csgo", StringComparison.OrdinalIgnoreCase)
+            ? gameDir
+            : Path.Combine(gameDir, "csgo");
+        string dataDir = Path.Combine(csgoRoot, "addons", "cs2fixes", "data");
         Directory.CreateDirectory(dataDir);
 
         _storeFilePath = Path.Combine(dataDir, "user_prefs_local.json");
@@ -64,6 +71,12 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
     [RequiresPermissions("@css/root")]
     public void OnDebugCommand(CCSPlayerController? player, CommandInfo command)
     {
+        if (player != null && (!player.IsValid || !AdminManager.PlayerHasPermissions(player, "@css/root")))
+        {
+            command.ReplyToCommand("[UserPrefsLocal] @css/root permission required.");
+            return;
+        }
+
         _debugLogging = !_debugLogging;
         lock (_storeLock)
         {
@@ -75,6 +88,12 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
     [RequiresPermissions("@css/root")]
     public void OnPromoteDefaultsCommand(CCSPlayerController? player, CommandInfo command)
     {
+        if (player != null && (!player.IsValid || !AdminManager.PlayerHasPermissions(player, "@css/root")))
+        {
+            command.ReplyToCommand("[UserPrefsLocal] @css/root permission required.");
+            return;
+        }
+
         string? targetSteamId = command.ArgCount >= 2 ? command.GetArg(1).Trim() : player?.SteamID.ToString();
         if (string.IsNullOrWhiteSpace(targetSteamId))
         {
@@ -103,6 +122,12 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
     [RequiresPermissions("@css/root")]
     public void OnReloadCommand(CCSPlayerController? player, CommandInfo command)
     {
+        if (player != null && (!player.IsValid || !AdminManager.PlayerHasPermissions(player, "@css/root")))
+        {
+            command.ReplyToCommand("[UserPrefsLocal] @css/root permission required.");
+            return;
+        }
+
         LoadFromDisk();
         lock (_storeLock)
         {
@@ -119,7 +144,7 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
         {
             _listener = new TcpListener(IPAddress.Loopback, ListenPort);
             _listener.Start();
-            Console.WriteLine($"[UserPrefsLocal] Listening on http://127.0.0.1:{ListenPort}/prefs (loopback only).");
+            Console.WriteLine($"[UserPrefsLocal] Listening on http://127.0.0.1:{ListenPort}/prefs/ (loopback only).");
             _ = Task.Run(() => AcceptLoopAsync(_cts.Token));
         }
         catch (Exception ex)
@@ -168,52 +193,79 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
     {
         using (client)
         {
-            client.ReceiveTimeout = 3000;
-            client.SendTimeout = 3000;
+            using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            reqCts.CancelAfter(RequestTimeoutMs);
+            CancellationToken reqToken = reqCts.Token;
 
-            using NetworkStream stream = client.GetStream();
-            var (method, target, body) = await ReadHttpRequestAsync(stream, ct);
-            if (string.IsNullOrEmpty(method))
-                return;
-
-            string steamId = ExtractSteamId(target, body);
-            if (_debugLogging)
-                Console.WriteLine($"[UserPrefsLocal] {method} {target} | steamId={steamId} | body={body}");
-
-            if (string.IsNullOrEmpty(steamId))
+            try
             {
-                await WriteHttpJsonAsync(stream, 200, "{}", ct);
-                return;
-            }
-
-            if (method.Equals("GET", StringComparison.OrdinalIgnoreCase))
-            {
-                string responseJson;
-                lock (_storeLock)
+                using NetworkStream stream = client.GetStream();
+                var (method, target, body, tooLarge) = await ReadHttpRequestAsync(stream, reqToken);
+                if (tooLarge)
                 {
-                    var merged = new Dictionary<string, string>(_defaults, StringComparer.Ordinal);
-                    if (_store.TryGetValue(steamId, out var saved))
-                    {
-                        foreach (var kv in saved)
-                            merged[kv.Key] = kv.Value;
-                    }
-                    responseJson = JsonSerializer.Serialize(merged);
+                    await WriteHttpJsonAsync(stream, 413, "{\"error\":\"payload_too_large\"}", reqToken);
+                    return;
                 }
 
-                await WriteHttpJsonAsync(stream, 200, responseJson, ct);
-                return;
-            }
+                if (string.IsNullOrEmpty(method))
+                    return;
 
-            if (method.Equals("PUT", StringComparison.OrdinalIgnoreCase) ||
-                method.Equals("POST", StringComparison.OrdinalIgnoreCase) ||
-                method.Equals("PATCH", StringComparison.OrdinalIgnoreCase))
+                string steamId = ExtractSteamId(target, body);
+                if (_debugLogging)
+                    Console.WriteLine($"[UserPrefsLocal] {method} {target} | steamId={steamId} | body={body}");
+
+                if (string.IsNullOrEmpty(steamId))
+                {
+                    await WriteHttpJsonAsync(stream, 200, "{}", reqToken);
+                    return;
+                }
+
+                if (method.Equals("GET", StringComparison.OrdinalIgnoreCase))
+                {
+                    string responseJson;
+                    lock (_storeLock)
+                    {
+                        var merged = new Dictionary<string, string>(_defaults, StringComparer.Ordinal);
+                        if (_store.TryGetValue(steamId, out var saved))
+                        {
+                            foreach (var kv in saved)
+                                merged[kv.Key] = kv.Value;
+                        }
+                        responseJson = JsonSerializer.Serialize(merged);
+                    }
+
+                    await WriteHttpJsonAsync(stream, 200, responseJson, reqToken);
+                    return;
+                }
+
+                if (method.Equals("PUT", StringComparison.OrdinalIgnoreCase) ||
+                    method.Equals("POST", StringComparison.OrdinalIgnoreCase) ||
+                    method.Equals("PATCH", StringComparison.OrdinalIgnoreCase))
+                {
+                    ApplyIncomingPreferences(steamId, body);
+                    await WriteHttpJsonAsync(stream, 200, "{\"ok\":true}", reqToken);
+                    return;
+                }
+
+                await WriteHttpJsonAsync(stream, 200, "{}", reqToken);
+            }
+            catch (OperationCanceledException)
             {
-                ApplyIncomingPreferences(steamId, body);
-                await WriteHttpJsonAsync(stream, 200, "{\"ok\":true}", ct);
-                return;
+                // Request timed out or plugin shutting down
             }
-
-            await WriteHttpJsonAsync(stream, 200, "{}", ct);
+            catch (IOException)
+            {
+                // Client disconnected mid-request
+            }
+            catch (SocketException)
+            {
+                // Loopback socket reset
+            }
+            catch (Exception ex)
+            {
+                if (_debugLogging)
+                    Console.WriteLine($"[UserPrefsLocal] Client handler error: {ex.Message}");
+            }
         }
     }
 
@@ -236,7 +288,6 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
                     _store[steamId] = playerPrefs;
                 }
 
-                // Support both { "key": "k", "value": "v" } and flat { "k1": "v1", "k2": "v2" } payloads
                 if (doc.RootElement.TryGetProperty("key", out var kEl) &&
                     doc.RootElement.TryGetProperty("value", out var vEl) &&
                     kEl.ValueKind == JsonValueKind.String)
@@ -299,9 +350,9 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
         _ => el.GetRawText()
     };
 
-    private static async Task<(string method, string target, string body)> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
+    private static async Task<(string method, string target, string body, bool tooLarge)> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
     {
-        var buffer = new byte[8192];
+        var buffer = new byte[4096];
         using var ms = new MemoryStream();
         int headerEnd = -1;
         int contentLength = 0;
@@ -312,12 +363,16 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
             if (read <= 0)
                 break;
 
+            if (ms.Length + read > MaxRequestBytes)
+                return (string.Empty, string.Empty, string.Empty, true);
+
             ms.Write(buffer, 0, read);
-            byte[] data = ms.ToArray();
+            byte[] data = ms.GetBuffer();
+            int totalLen = (int)ms.Length;
 
             if (headerEnd < 0)
             {
-                headerEnd = FindHeaderEnd(data);
+                headerEnd = FindHeaderEnd(data, totalLen);
                 if (headerEnd >= 0)
                 {
                     string headerText = Encoding.ASCII.GetString(data, 0, headerEnd);
@@ -326,36 +381,42 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
                         if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase) &&
                             int.TryParse(line["Content-Length:".Length..].Trim(), out int len))
                         {
+                            if (len < 0 || len > MaxRequestBytes)
+                                return (string.Empty, string.Empty, string.Empty, true);
                             contentLength = len;
                         }
                     }
                 }
             }
 
-            if (headerEnd >= 0 && data.Length >= headerEnd + 4 + contentLength)
+            if (headerEnd >= 0 && totalLen >= headerEnd + 4 + contentLength)
                 break;
         }
 
-        byte[] all = ms.ToArray();
-        if (headerEnd < 0)
-            return (string.Empty, string.Empty, string.Empty);
+        if (headerEnd <= 0)
+            return (string.Empty, string.Empty, string.Empty, false);
 
+        byte[] all = ms.GetBuffer();
+        int allLen = (int)ms.Length;
         string headers = Encoding.ASCII.GetString(all, 0, headerEnd);
-        string firstLine = headers.Split("\r\n", StringSplitOptions.RemoveEmptyEntries)[0];
-        string[] parts = firstLine.Split(' ');
+        string[] lines = headers.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length == 0)
+            return (string.Empty, string.Empty, string.Empty, false);
+
+        string[] parts = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2)
-            return (string.Empty, string.Empty, string.Empty);
+            return (string.Empty, string.Empty, string.Empty, false);
 
         int bodyStart = headerEnd + 4;
-        int bodyLen = Math.Min(contentLength, Math.Max(0, all.Length - bodyStart));
+        int bodyLen = Math.Min(contentLength, Math.Max(0, allLen - bodyStart));
         string body = bodyLen > 0 ? Encoding.UTF8.GetString(all, bodyStart, bodyLen) : string.Empty;
 
-        return (parts[0], parts[1], body);
+        return (parts[0], parts[1], body, false);
     }
 
-    private static int FindHeaderEnd(byte[] data)
+    private static int FindHeaderEnd(byte[] data, int length)
     {
-        for (int i = 0; i <= data.Length - 4; i++)
+        for (int i = 0; i <= length - 4; i++)
         {
             if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n')
                 return i;
@@ -365,8 +426,14 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
 
     private static async Task WriteHttpJsonAsync(NetworkStream stream, int statusCode, string jsonBody, CancellationToken ct)
     {
+        string reason = statusCode switch
+        {
+            200 => "OK",
+            413 => "Payload Too Large",
+            _ => "OK"
+        };
         byte[] bodyBytes = Encoding.UTF8.GetBytes(jsonBody);
-        string header = $"HTTP/1.1 {statusCode} OK\r\nContent-Type: application/json\r\nContent-Length: {bodyBytes.Length}\r\nConnection: close\r\n\r\n";
+        string header = $"HTTP/1.1 {statusCode} {reason}\r\nContent-Type: application/json\r\nContent-Length: {bodyBytes.Length}\r\nConnection: close\r\n\r\n";
         byte[] headerBytes = Encoding.ASCII.GetBytes(header);
 
         await stream.WriteAsync(headerBytes, ct);
@@ -423,15 +490,29 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
 
     private void SaveStoreLocked()
     {
-        string tmp = _storeFilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(_store, JsonOutOptions));
-        File.Move(tmp, _storeFilePath, overwrite: true);
+        try
+        {
+            string tmp = _storeFilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(_store, JsonOutOptions));
+            File.Move(tmp, _storeFilePath, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[UserPrefsLocal] Error saving {_storeFilePath}: {ex.Message}");
+        }
     }
 
     private void SaveDefaultsLocked()
     {
-        string tmp = _defaultsFilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(_defaults, JsonOutOptions));
-        File.Move(tmp, _defaultsFilePath, overwrite: true);
+        try
+        {
+            string tmp = _defaultsFilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(_defaults, JsonOutOptions));
+            File.Move(tmp, _defaultsFilePath, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[UserPrefsLocal] Error saving {_defaultsFilePath}: {ex.Message}");
+        }
     }
 }

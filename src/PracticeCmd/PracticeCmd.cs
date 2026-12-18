@@ -4,45 +4,70 @@ using System.Collections.Generic;
 using System.Globalization;
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
+using CounterStrikeSharp.API.Core.Attributes;
 using CounterStrikeSharp.API.Core.Attributes.Registration;
 using CounterStrikeSharp.API.Modules.Admin;
 using CounterStrikeSharp.API.Modules.Commands;
-using CounterStrikeSharp.API.Modules.Cvars;
 using CounterStrikeSharp.API.Modules.Utils;
 using CS2MenuManager.API.Menu;
 
 namespace PracticeCmd;
 
+[MinimumApiVersion(381)]
 public class PracticeCmdPlugin : BasePlugin
 {
     public override string ModuleName => "PracticeCmd";
-    public override string ModuleVersion => "1.3.0";
-
-    public FakeConVar<bool> PracticeMode { get; } = new("ze_practice_mode", "Enable ZE practice commands (0 = disabled in live multiplayer)", false);
+    public override string ModuleVersion => "1.4.0";
 
     private sealed class SavedLoc
     {
-        public Vector Pos { get; init; } = new();
-        public QAngle Angles { get; init; } = new();
+        public float X { get; init; }
+        public float Y { get; init; }
+        public float Z { get; init; }
+        public float Pitch { get; init; }
+        public float Yaw { get; init; }
+        public float Roll { get; init; }
     }
 
     private readonly HashSet<int> _godSlots = new();
     private readonly Dictionary<int, SavedLoc> _savedLocs = new();
     private readonly Dictionary<int, int> _lastTick = new();
     private readonly Dictionary<int, int> _lastHitFeedbackTick = new();
+
+    private bool _practiceMode;
     private float _currentTimeScale = 1.0f;
     private bool _botsFrozen;
 
+    // Lazily allocated single reusable native handles (avoids CSSharp #1486 NativeHandleTracker growth)
+    private Vector? _scratchPos;
+    private QAngle? _scratchAngles;
+
     public override void Load(bool hotReload)
     {
-        RegisterFakeConVars(this);
-
         AddCommandListener("say", OnSayCommand);
         AddCommandListener("say_team", OnSayCommand);
 
+        RegisterListener<Listeners.OnMapStart>(_ =>
+        {
+            _godSlots.Clear();
+            _savedLocs.Clear();
+            _lastTick.Clear();
+            _lastHitFeedbackTick.Clear();
+            _currentTimeScale = 1.0f;
+            _botsFrozen = false;
+        });
+
+        RegisterListener<Listeners.OnClientDisconnect>(slot =>
+        {
+            _godSlots.Remove(slot);
+            _savedLocs.Remove(slot);
+            _lastTick.Remove(slot);
+            _lastHitFeedbackTick.Remove(slot);
+        });
+
         RegisterListener<Listeners.OnTick>(() =>
         {
-            if (_godSlots.Count == 0 || !PracticeMode.Value)
+            if (_godSlots.Count == 0 || !_practiceMode)
                 return;
 
             foreach (int slot in _godSlots)
@@ -66,33 +91,25 @@ public class PracticeCmdPlugin : BasePlugin
             }
         });
 
-        RegisterEventHandler<EventPlayerDisconnect>((ev, info) =>
-        {
-            if (ev.Userid != null)
-            {
-                _godSlots.Remove(ev.Userid.Slot);
-                _savedLocs.Remove(ev.Userid.Slot);
-                _lastHitFeedbackTick.Remove(ev.Userid.Slot);
-            }
-            return HookResult.Continue;
-        });
-
         RegisterListener<Listeners.OnEntityTakeDamagePre>((entity, damageInfo) =>
         {
-            if (!PracticeMode.Value || _godSlots.Count == 0 || entity == null || !entity.IsValid || entity.DesignerName != "player")
+            if (!_practiceMode || _godSlots.Count == 0 || entity == null || !entity.IsValid || damageInfo == null || entity.DesignerName != "player")
                 return HookResult.Continue;
 
-            var pawn = new CCSPlayerPawn(entity.Handle);
+            var pawn = entity.As<CCSPlayerPawn>();
+            if (pawn == null || !pawn.IsValid || !pawn.OriginalController.IsValid)
+                return HookResult.Continue;
+
             var controller = pawn.OriginalController.Value;
             if (controller == null || !controller.IsValid || !_godSlots.Contains(controller.Slot))
                 return HookResult.Continue;
 
             int tick = Server.TickCount;
-            if (!_lastHitFeedbackTick.TryGetValue(controller.Slot, out int prev) || (tick - prev) >= 16)
+            if (!_lastHitFeedbackTick.TryGetValue(controller.Slot, out int prev) || tick < prev || (tick - prev) >= 16)
             {
                 _lastHitFeedbackTick[controller.Slot] = tick;
                 int dmg = Math.Max(1, (int)MathF.Round(damageInfo.Damage));
-                string src = damageInfo.Inflictor.Value?.DesignerName ?? "unknown";
+                string src = damageInfo.Inflictor.IsValid ? (damageInfo.Inflictor.Value?.DesignerName ?? "unknown") : "unknown";
                 controller.PrintToChat($" {ChatColors.Red}[GOD HIT] {ChatColors.White}Would have taken {ChatColors.Yellow}{dmg} dmg {ChatColors.Grey}({src})");
             }
 
@@ -101,9 +118,20 @@ public class PracticeCmdPlugin : BasePlugin
         });
     }
 
+    public override void Unload(bool hotReload)
+    {
+        if (_practiceMode)
+            DisablePracticeModeCleanup();
+
+        _godSlots.Clear();
+        _savedLocs.Clear();
+        _lastTick.Clear();
+        _lastHitFeedbackTick.Clear();
+    }
+
     private HookResult OnSayCommand(CCSPlayerController? player, CommandInfo info)
     {
-        if (player == null || !player.IsValid)
+        if (player == null || !player.IsValid || player.IsBot || player.IsHLTV)
             return HookResult.Continue;
 
         string raw = info.GetArg(1).Trim().Trim('"').Trim();
@@ -169,12 +197,18 @@ public class PracticeCmdPlugin : BasePlugin
         return HookResult.Continue;
     }
 
-    private bool CheckPracticeAccess(CCSPlayerController player, string requiredFlag)
+    private bool CheckPracticeAccess(CCSPlayerController player, string requiredFlag, bool debounce = true)
     {
-        int tick = Server.TickCount;
-        if (_lastTick.TryGetValue(player.Slot, out int prev) && (tick - prev) < 4)
+        if (!player.IsValid || player.IsBot || player.IsHLTV)
             return false;
-        _lastTick[player.Slot] = tick;
+
+        if (debounce)
+        {
+            int tick = Server.TickCount;
+            if (_lastTick.TryGetValue(player.Slot, out int prev) && tick >= prev && (tick - prev) < 4)
+                return false;
+            _lastTick[player.Slot] = tick;
+        }
 
         if (!AdminManager.PlayerHasPermissions(player, requiredFlag) && !AdminManager.PlayerHasPermissions(player, "@css/root"))
         {
@@ -182,7 +216,7 @@ public class PracticeCmdPlugin : BasePlugin
             return false;
         }
 
-        if (!PracticeMode.Value)
+        if (!_practiceMode)
         {
             player.PrintToChat($" {ChatColors.Yellow}[ZE] {ChatColors.White}Practice commands are disabled during live multiplayer (ze_practice_mode 0).");
             return false;
@@ -191,16 +225,52 @@ public class PracticeCmdPlugin : BasePlugin
         return true;
     }
 
+    private void DisablePracticeModeCleanup()
+    {
+        _godSlots.Clear();
+        _lastHitFeedbackTick.Clear();
+
+        foreach (var p in Utilities.GetPlayers())
+        {
+            if (p == null || !p.IsValid || !p.PawnIsAlive)
+                continue;
+
+            var pawn = p.PlayerPawn.Value;
+            if (pawn != null && pawn.IsValid && pawn.MoveType == MoveType_t.MOVETYPE_NOCLIP)
+            {
+                pawn.MoveType = MoveType_t.MOVETYPE_WALK;
+                pawn.ActualMoveType = MoveType_t.MOVETYPE_WALK;
+                Utilities.SetStateChanged(pawn, "CBaseEntity", "m_MoveType");
+            }
+        }
+
+        if (MathF.Abs(_currentTimeScale - 1.0f) > 0.01f)
+        {
+            _currentTimeScale = 1.0f;
+            Server.ExecuteCommand("host_timescale 1");
+        }
+    }
+
     [ConsoleCommand("ze_practice_mode", "Get or set ZE practice mode (0/1)")]
     [RequiresPermissions("@css/root")]
     public void OnPracticeModeConVar(CCSPlayerController? player, CommandInfo info)
     {
+        if (player != null && (!player.IsValid || !AdminManager.PlayerHasPermissions(player, "@css/root")))
+        {
+            info.ReplyToCommand("[ZE] @css/root permission required.");
+            return;
+        }
+
         if (info.ArgCount > 1)
         {
             string val = info.GetArg(1).Trim().ToLowerInvariant();
-            PracticeMode.Value = (val == "1" || val == "true" || val == "on");
+            bool enabled = (val == "1" || val == "true" || val == "on");
+            if (_practiceMode && !enabled)
+                DisablePracticeModeCleanup();
+            _practiceMode = enabled;
         }
-        info.ReplyToCommand($"ze_practice_mode = {(PracticeMode.Value ? "1" : "0")}");
+
+        info.ReplyToCommand($"ze_practice_mode = {(_practiceMode ? "1" : "0")}");
     }
 
     [ConsoleCommand("css_ze", "Open ZE Practice Admin Menu")]
@@ -271,6 +341,9 @@ public class PracticeCmdPlugin : BasePlugin
 
     private void OpenMainMenu(CCSPlayerController player)
     {
+        if (!CheckPracticeAccess(player, "@css/root", debounce: false))
+            return;
+
         bool godOn = _godSlots.Contains(player.Slot);
         var pawn = player.PlayerPawn.Value;
         bool noclipOn = pawn != null && pawn.IsValid && pawn.MoveType == MoveType_t.MOVETYPE_NOCLIP;
@@ -278,37 +351,55 @@ public class PracticeCmdPlugin : BasePlugin
         var menu = new WasdMenu("ZE Practice Menu", this);
         menu.AddItem($"Godmode: {(godOn ? "[ON]" : "[OFF]")}", (p, _) =>
         {
+            if (!CheckPracticeAccess(p, "@css/cheats", debounce: false)) return;
             ToggleGod(p);
             OpenMainMenu(p);
         });
         menu.AddItem($"Noclip: {(noclipOn ? "[ON]" : "[OFF]")}", (p, _) =>
         {
+            if (!CheckPracticeAccess(p, "@css/cheats", debounce: false)) return;
             ToggleNoclip(p);
             OpenMainMenu(p);
         });
         menu.AddItem("Save Spot (!saveloc)", (p, _) =>
         {
+            if (!CheckPracticeAccess(p, "@css/cheats", debounce: false)) return;
             SaveLocation(p);
             OpenMainMenu(p);
         });
         menu.AddItem("Teleport to Spot (!tele)", (p, _) =>
         {
+            if (!CheckPracticeAccess(p, "@css/cheats", debounce: false)) return;
             TeleportToSaved(p);
             OpenMainMenu(p);
         });
         menu.AddItem("TP to Boss/Laser Arena", (p, _) =>
         {
+            if (!CheckPracticeAccess(p, "@css/cheats", debounce: false)) return;
             TeleportToArena(p);
             OpenMainMenu(p);
         });
-        menu.AddItem($"Timescale: [{_currentTimeScale:0.##}x]", (p, _) => OpenSlowMenu(p, menu));
+        menu.AddItem($"Timescale: [{_currentTimeScale:0.##}x]", (p, _) =>
+        {
+            if (!CheckPracticeAccess(p, "@css/root", debounce: false)) return;
+            OpenSlowMenu(p, menu);
+        });
         menu.AddItem("Set HP: 999,999", (p, _) =>
         {
+            if (!CheckPracticeAccess(p, "@css/cheats", debounce: false)) return;
             SetHp(p, 999999);
             OpenMainMenu(p);
         });
-        menu.AddItem("Switch Map (Beginner -> Adv)", (p, _) => OpenMapMenu(p, menu));
-        menu.AddItem("Round & Bot Controls", (p, _) => OpenServerMenu(p, menu));
+        menu.AddItem("Switch Map (Beginner -> Adv)", (p, _) =>
+        {
+            if (!CheckPracticeAccess(p, "@css/root", debounce: false)) return;
+            OpenMapMenu(p, menu);
+        });
+        menu.AddItem("Round & Bot Controls", (p, _) =>
+        {
+            if (!CheckPracticeAccess(p, "@css/root", debounce: false)) return;
+            OpenServerMenu(p, menu);
+        });
 
         menu.Display(player, 0);
     }
@@ -327,6 +418,7 @@ public class PracticeCmdPlugin : BasePlugin
                 : $"{val:0.##}x";
             menu.AddItem(label, (p, _) =>
             {
+                if (!CheckPracticeAccess(p, "@css/root", debounce: false)) return;
                 ToggleSlow(p, val);
                 OpenMainMenu(p);
             });
@@ -349,7 +441,7 @@ public class PracticeCmdPlugin : BasePlugin
             var entry = m;
             menu.AddItem(entry.Label, (p, _) =>
             {
-                if (!AdminManager.PlayerHasPermissions(p, "@css/root"))
+                if (!CheckPracticeAccess(p, "@css/root", debounce: false))
                     return;
                 Server.PrintToChatAll($" {ChatColors.Green}[ZE] {ChatColors.White}Switching map to {ChatColors.Yellow}{entry.Label}...");
                 Server.ExecuteCommand("host_workshop_map " + entry.Id);
@@ -363,14 +455,14 @@ public class PracticeCmdPlugin : BasePlugin
         var menu = new WasdMenu("Round & Bot Controls", this) { PrevMenu = prev };
         menu.AddItem("Restart Round", (p, _) =>
         {
-            if (!AdminManager.PlayerHasPermissions(p, "@css/root"))
+            if (!CheckPracticeAccess(p, "@css/root", debounce: false))
                 return;
             Server.ExecuteCommand("mp_restartgame 1");
             p.PrintToChat($" {ChatColors.Green}[ZE] {ChatColors.White}Restarting round...");
         });
         menu.AddItem($"Freeze Bots: {(_botsFrozen ? "[ON]" : "[OFF]")}", (p, _) =>
         {
-            if (!AdminManager.PlayerHasPermissions(p, "@css/root"))
+            if (!CheckPracticeAccess(p, "@css/root", debounce: false))
                 return;
             _botsFrozen = !_botsFrozen;
             Server.ExecuteCommand(_botsFrozen ? "bot_stop 1" : "bot_stop 0");
@@ -379,7 +471,7 @@ public class PracticeCmdPlugin : BasePlugin
         });
         menu.AddItem("Kick All Bots (0)", (p, _) =>
         {
-            if (!AdminManager.PlayerHasPermissions(p, "@css/root"))
+            if (!CheckPracticeAccess(p, "@css/root", debounce: false))
                 return;
             Server.ExecuteCommand("bot_quota 0");
             p.PrintToChat($" {ChatColors.Yellow}[ZE] {ChatColors.White}Bots set to 0.");
@@ -387,7 +479,7 @@ public class PracticeCmdPlugin : BasePlugin
         });
         menu.AddItem("Restore 5 Bots", (p, _) =>
         {
-            if (!AdminManager.PlayerHasPermissions(p, "@css/root"))
+            if (!CheckPracticeAccess(p, "@css/root", debounce: false))
                 return;
             Server.ExecuteCommand("bot_quota 5");
             p.PrintToChat($" {ChatColors.Green}[ZE] {ChatColors.White}Bots set to 5.");
@@ -446,8 +538,12 @@ public class PracticeCmdPlugin : BasePlugin
         var a = pawn.EyeAngles;
         _savedLocs[player.Slot] = new SavedLoc
         {
-            Pos = new Vector(o.X, o.Y, o.Z),
-            Angles = new QAngle(a.X, a.Y, a.Z)
+            X = o.X,
+            Y = o.Y,
+            Z = o.Z,
+            Pitch = a.X,
+            Yaw = a.Y,
+            Roll = a.Z
         };
         player.PrintToChat($" {ChatColors.Green}[ZE] {ChatColors.White}Checkpoint saved! Use {ChatColors.Yellow}!tele {ChatColors.White}to return here.");
     }
@@ -466,7 +562,7 @@ public class PracticeCmdPlugin : BasePlugin
             return;
         }
 
-        pawn.Teleport(loc.Pos, loc.Angles, new Vector(0, 0, 0));
+        TeleportPawnReusable(pawn, loc.X, loc.Y, loc.Z, loc.Pitch, loc.Yaw, loc.Roll);
         player.PrintToChat($" {ChatColors.Green}[ZE] {ChatColors.White}Teleported to saved spot.");
     }
 
@@ -478,10 +574,10 @@ public class PracticeCmdPlugin : BasePlugin
         if (pawn == null || !pawn.IsValid)
             return;
 
-        string map = Server.MapName.ToLowerInvariant();
+        string map = (Server.MapName ?? string.Empty).ToLowerInvariant();
         if (map.Contains("offliner"))
         {
-            pawn.Teleport(new Vector(3904f, -2628f, -900f), new QAngle(0f, 229f, 0f), new Vector(0, 0, 0));
+            TeleportPawnReusable(pawn, 3904f, -2628f, -900f, 0f, 229f, 0f);
             player.PrintToChat($" {ChatColors.Green}[ZE] {ChatColors.White}Teleported to ze_offliner Boss/Laser Arena.");
             return;
         }
@@ -504,14 +600,29 @@ public class PracticeCmdPlugin : BasePlugin
         if (match != null && match.AbsOrigin != null)
         {
             var o = match.AbsOrigin;
-            var a = match.AbsRotation ?? new QAngle(0, 0, 0);
-            pawn.Teleport(new Vector(o.X, o.Y, o.Z + 8f), new QAngle(a.X, a.Y, a.Z), new Vector(0, 0, 0));
+            var a = match.AbsRotation;
+            TeleportPawnReusable(pawn, o.X, o.Y, o.Z + 8f, a?.X ?? 0f, a?.Y ?? 0f, a?.Z ?? 0f);
             player.PrintToChat($" {ChatColors.Green}[ZE] {ChatColors.White}Teleported to {ChatColors.Yellow}{match.Entity?.Name}");
         }
         else
         {
             player.PrintToChat($" {ChatColors.Yellow}[ZE] {ChatColors.White}No boss/laser destination found on {map}. Use Noclip + !saveloc.");
         }
+    }
+
+    private void TeleportPawnReusable(CCSPlayerPawn pawn, float x, float y, float z, float pitch, float yaw, float roll)
+    {
+        _scratchPos ??= new Vector();
+        _scratchAngles ??= new QAngle();
+
+        _scratchPos.X = x;
+        _scratchPos.Y = y;
+        _scratchPos.Z = z;
+        _scratchAngles.X = pitch;
+        _scratchAngles.Y = yaw;
+        _scratchAngles.Z = roll;
+
+        pawn.Teleport(_scratchPos, _scratchAngles, Vector.Zero);
     }
 
     private void SetHp(CCSPlayerController player, int hp)

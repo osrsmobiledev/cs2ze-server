@@ -3,16 +3,18 @@ using System;
 using System.Collections.Generic;
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
+using CounterStrikeSharp.API.Core.Attributes;
 using CounterStrikeSharp.API.Core.Attributes.Registration;
 using CounterStrikeSharp.API.Modules.Commands;
 using CounterStrikeSharp.API.Modules.Utils;
 
 namespace HealthshotCmd;
 
+[MinimumApiVersion(381)]
 public class HealthshotCmdPlugin : BasePlugin
 {
     public override string ModuleName => "HealthshotCmd";
-    public override string ModuleVersion => "1.5.0";
+    public override string ModuleVersion => "1.6.0";
 
     private readonly Dictionary<int, int> _lastTick = new();
     private readonly Dictionary<int, int> _usedThisRound = new();
@@ -23,22 +25,28 @@ public class HealthshotCmdPlugin : BasePlugin
         AddCommandListener("say", OnSayCommand);
         AddCommandListener("say_team", OnSayCommand);
 
+        RegisterListener<Listeners.OnMapStart>(_ =>
+        {
+            _lastTick.Clear();
+            _usedThisRound.Clear();
+        });
+
+        RegisterListener<Listeners.OnClientDisconnect>(slot =>
+        {
+            _lastTick.Remove(slot);
+            _usedThisRound.Remove(slot);
+        });
+
         RegisterEventHandler<EventRoundStart>((ev, info) =>
         {
             _usedThisRound.Clear();
             return HookResult.Continue;
         });
 
-        RegisterEventHandler<EventPlayerDisconnect>((ev, info) =>
-        {
-            if (ev.Userid != null)
-                _usedThisRound.Remove(ev.Userid.Slot);
-            return HookResult.Continue;
-        });
-
         RegisterEventHandler<EventItemRemove>((ev, info) =>
         {
-            if (ev.Userid != null && ev.Userid.IsValid && ev.Defindex == 57)
+            if (ev.Userid is { IsValid: true, IsBot: false, IsHLTV: false, PawnIsAlive: true, Team: CsTeam.CounterTerrorist } &&
+                ev.Defindex == 57)
             {
                 ev.Userid.EmitSound("Healthshot.Success");
             }
@@ -46,9 +54,15 @@ public class HealthshotCmdPlugin : BasePlugin
         });
     }
 
+    public override void Unload(bool hotReload)
+    {
+        _lastTick.Clear();
+        _usedThisRound.Clear();
+    }
+
     private HookResult OnSayCommand(CCSPlayerController? player, CommandInfo info)
     {
-        if (player == null || !player.IsValid)
+        if (player == null || !player.IsValid || player.IsBot || player.IsHLTV)
             return HookResult.Continue;
 
         string msg = info.GetArg(1).Trim().Trim('"').Trim();
@@ -65,7 +79,7 @@ public class HealthshotCmdPlugin : BasePlugin
     [ConsoleCommand("css_hshot", "Give a healthshot (3 per round)")]
     public void OnHshotCommand(CCSPlayerController? player, CommandInfo info)
     {
-        if (player == null || !player.IsValid)
+        if (player == null || !player.IsValid || player.IsBot || player.IsHLTV)
             return;
 
         TryGiveHealthshot(player);
@@ -77,7 +91,7 @@ public class HealthshotCmdPlugin : BasePlugin
             return;
 
         int tick = Server.TickCount;
-        if (_lastTick.TryGetValue(player.Slot, out int prev) && (tick - prev) < 4)
+        if (_lastTick.TryGetValue(player.Slot, out int prev) && tick >= prev && (tick - prev) < 4)
             return;
         _lastTick[player.Slot] = tick;
 
@@ -90,7 +104,7 @@ public class HealthshotCmdPlugin : BasePlugin
         _usedThisRound.TryGetValue(player.Slot, out int used);
         if (used >= MaxPerRound)
         {
-            player.PrintToChat($" {ChatColors.Yellow}[ZE] {ChatColors.White}Healthshot limit reached (3 per round).");
+            player.PrintToChat($" {ChatColors.Yellow}[ZE] {ChatColors.White}Healthshot limit reached ({MaxPerRound} per round).");
             return;
         }
 

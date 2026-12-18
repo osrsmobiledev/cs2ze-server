@@ -6,7 +6,6 @@ tv_enable 0
 sv_enablebunnyhopping 1
 sv_autobunnyhopping 1
 sv_airaccelerate 150
-sv_infinite_ammo 2
 mp_buy_anywhere 1
 mp_buytime 9999
 mp_maxmoney 65535
@@ -18,7 +17,7 @@ mp_roundtime_defuse 30
 mp_roundtime_hostage 30
 mp_limitteams 0
 mp_autoteambalance 0
-mp_ignore_round_win_conditions 1
+mp_ignore_round_win_conditions 0
 bot_quota_mode normal
 bot_stop 0
 sv_hibernate_when_empty 0

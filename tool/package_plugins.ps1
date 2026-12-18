@@ -75,6 +75,7 @@ foreach ($proj in $projects) {
             "/r:$net10\System.Net.Primitives.dll",
             "/r:$net10\System.Threading.dll",
             "/r:$net10\System.IO.FileSystem.dll",
+            "/r:$net10\Microsoft.Win32.Primitives.dll",
             "/r:$cssApi"
         )
         if ($projRaw -match 'CS2MenuManager' -and (Test-Path $menuApi)) { $refs += "/r:$menuApi" }
