@@ -296,8 +296,20 @@ try {
             $prefsDetail = "127.0.0.1:8787 not reachable"
             try {
                 $resp = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:8787/prefs/0" -TimeoutSec 3 -ErrorAction Stop
-                $prefsListening = ($resp.StatusCode -eq 200)
-                $prefsDetail = "HTTP $($resp.StatusCode) on 127.0.0.1:8787/prefs/0"
+                $postResp = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "http://127.0.0.1:8787/prefs/0" -ContentType "application/json" -Body "{}" -TimeoutSec 3 -ErrorAction Stop
+                $postObj = $postResp.Content | ConvertFrom-Json
+                $nonStringKeys = @()
+                if ($postObj -and $postObj.PSObject.Properties) {
+                    foreach ($prop in $postObj.PSObject.Properties) {
+                        if ($prop.Value -isnot [string]) { $nonStringKeys += "$($prop.Name)=$(if ($null -eq $prop.Value) { 'null' } else { $prop.Value.GetType().Name })" }
+                    }
+                }
+                $prefsListening = ($resp.StatusCode -eq 200) -and ($postResp.StatusCode -eq 200) -and ($nonStringKeys.Count -eq 0)
+                if ($nonStringKeys.Count -gt 0) {
+                    $prefsDetail = "POST returned non-string JSON values: $($nonStringKeys -join ', ')"
+                } else {
+                    $prefsDetail = "GET=$($resp.StatusCode), POST=$($postResp.StatusCode) (strict string->string JSON) on 127.0.0.1:8787/prefs/0"
+                }
             } catch {
                 $prefsDetail = $_.Exception.Message
             }

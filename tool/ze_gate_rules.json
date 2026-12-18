@@ -119,6 +119,11 @@
       "name": "Hardcoded MariaDB Password in Tooling Script",
       "scope": "tool_ps1",
       "pattern": "(mariadb-?admin|mysqladmin)[^\\r\\n]*\\s\"?-p(?!\\$|<REDACTED)[^\\s\"']+"
+    },
+    {
+      "name": "UserPrefsLocal Non-String JSON Response (Crashes CS2Fixes JsonToPreferencesMap)",
+      "scope": "csharp",
+      "pattern": "WriteHttpJsonAsync\\s*\\([^\\r\\n]*\\\\\"ok\\\\\"\\s*:\\s*(true|false|null|\\d+)"
     }
   ]
 }

@@ -21,9 +21,9 @@ namespace UserPrefsLocal;
 public sealed class UserPrefsLocalPlugin : BasePlugin
 {
     public override string ModuleName => "CS2Fixes Local User Preferences API";
-    public override string ModuleVersion => "1.0.3";
+    public override string ModuleVersion => "1.0.4";
     public override string ModuleAuthor => "osrsmobiledev";
-    public override string ModuleDescription => "Loopback-only JSON persistence and new-player default seeding for cs2f_user_prefs_api (no admin URL ACL required).";
+    public override string ModuleDescription => "Loopback-only JSON persistence and new-player default seeding for cs2f_user_prefs_api (strict string-only JSON responses for CS2Fixes v2.2.1+).";
 
     private const int ListenPort = 8787;
     private const int RequestTimeoutMs = 3000;
@@ -111,7 +111,7 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
 
             _defaults.Clear();
             foreach (var kv in prefs)
-                _defaults[kv.Key] = kv.Value;
+                _defaults[kv.Key] = kv.Value ?? string.Empty;
 
             SaveDefaultsLocked();
             command.ReplyToCommand($"[UserPrefsLocal] Promoted {_defaults.Count} preference keys from {targetSteamId} to user_prefs_defaults.json for all future joining players.");
@@ -203,7 +203,7 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
                 var (method, target, body, tooLarge) = await ReadHttpRequestAsync(stream, reqToken);
                 if (tooLarge)
                 {
-                    await WriteHttpJsonAsync(stream, 413, "{\"error\":\"payload_too_large\"}", reqToken);
+                    await WriteHttpJsonAsync(stream, 413, "{}", reqToken);
                     return;
                 }
 
@@ -222,18 +222,7 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
 
                 if (method.Equals("GET", StringComparison.OrdinalIgnoreCase))
                 {
-                    string responseJson;
-                    lock (_storeLock)
-                    {
-                        var merged = new Dictionary<string, string>(_defaults, StringComparer.Ordinal);
-                        if (_store.TryGetValue(steamId, out var saved))
-                        {
-                            foreach (var kv in saved)
-                                merged[kv.Key] = kv.Value;
-                        }
-                        responseJson = JsonSerializer.Serialize(merged);
-                    }
-
+                    string responseJson = GetMergedPreferencesJson(steamId);
                     await WriteHttpJsonAsync(stream, 200, responseJson, reqToken);
                     return;
                 }
@@ -242,8 +231,10 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
                     method.Equals("POST", StringComparison.OrdinalIgnoreCase) ||
                     method.Equals("PATCH", StringComparison.OrdinalIgnoreCase))
                 {
-                    ApplyIncomingPreferences(steamId, body);
-                    await WriteHttpJsonAsync(stream, 200, "{\"ok\":true}", reqToken);
+                    // CS2Fixes CUserPreferencesREST::StorePreferences parses the POST response via
+                    // JsonToPreferencesMap (requiring every JSON value to be a string, never bool/int/null).
+                    string responseJson = ApplyIncomingPreferences(steamId, body);
+                    await WriteHttpJsonAsync(stream, 200, responseJson, reqToken);
                     return;
                 }
 
@@ -269,22 +260,53 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
         }
     }
 
-    private void ApplyIncomingPreferences(string steamId, string body)
+    private string GetMergedPreferencesJson(string steamId)
+    {
+        lock (_storeLock)
+        {
+            return SerializeMergedLocked(steamId);
+        }
+    }
+
+    private string SerializeMergedLocked(string steamId)
+    {
+        var merged = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var kv in _defaults)
+        {
+            if (!string.IsNullOrEmpty(kv.Key))
+                merged[kv.Key] = kv.Value ?? string.Empty;
+        }
+
+        if (_store.TryGetValue(steamId, out var saved))
+        {
+            foreach (var kv in saved)
+            {
+                if (!string.IsNullOrEmpty(kv.Key))
+                    merged[kv.Key] = kv.Value ?? string.Empty;
+            }
+        }
+
+        return JsonSerializer.Serialize(merged);
+    }
+
+    private string ApplyIncomingPreferences(string steamId, string body)
     {
         if (string.IsNullOrWhiteSpace(body))
-            return;
+            return GetMergedPreferencesJson(steamId);
 
         try
         {
             using var doc = JsonDocument.Parse(body);
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
-                return;
+                return GetMergedPreferencesJson(steamId);
 
             lock (_storeLock)
             {
                 if (!_store.TryGetValue(steamId, out var playerPrefs))
                 {
-                    playerPrefs = new Dictionary<string, string>(_defaults, StringComparer.Ordinal);
+                    playerPrefs = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (var kv in _defaults)
+                        playerPrefs[kv.Key] = kv.Value ?? string.Empty;
                     _store[steamId] = playerPrefs;
                 }
 
@@ -318,11 +340,13 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
                 }
 
                 SaveStoreLocked();
+                return SerializeMergedLocked(steamId);
             }
         }
         catch (Exception ex)
         {
             Console.WriteLine($"[UserPrefsLocal] JSON parse error for {steamId}: {ex.Message}");
+            return GetMergedPreferencesJson(steamId);
         }
     }
 
@@ -347,6 +371,7 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
         JsonValueKind.String => el.GetString() ?? string.Empty,
         JsonValueKind.True => "1",
         JsonValueKind.False => "0",
+        JsonValueKind.Null or JsonValueKind.Undefined => string.Empty,
         _ => el.GetRawText()
     };
 
@@ -456,7 +481,14 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
                     if (loaded != null)
                     {
                         foreach (var kv in loaded)
-                            _store[kv.Key] = kv.Value;
+                        {
+                            if (kv.Value == null)
+                                continue;
+                            var clean = new Dictionary<string, string>(StringComparer.Ordinal);
+                            foreach (var p in kv.Value)
+                                clean[p.Key] = p.Value ?? string.Empty;
+                            _store[kv.Key] = clean;
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -473,7 +505,7 @@ public sealed class UserPrefsLocalPlugin : BasePlugin
                     if (loadedDefs != null)
                     {
                         foreach (var kv in loadedDefs)
-                            _defaults[kv.Key] = kv.Value;
+                            _defaults[kv.Key] = kv.Value ?? string.Empty;
                     }
                 }
                 catch (Exception ex)

@@ -1,4 +1,4 @@
-# CS2Fixes Local User Preferences API (`v1.0.3`)
+# CS2Fixes Local User Preferences API (`v1.0.4`)
 
 ## Overview & Problem Solved
 CS2Fixes's `!hud` (EntWatch HUD position/color/size) resets on every map change or reconnect unless `cs2f_user_prefs_api` points to a working REST endpoint. **UserPrefsLocal** runs an embedded, loopback-only (`127.0.0.1:8787/prefs/`) HTTP server inside CounterStrikeSharp—no external database, no IIS/nginx, and no Windows admin URL ACL required—and lets you promote your own `!hud` layout as the default for all new players.
