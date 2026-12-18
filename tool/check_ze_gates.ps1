@@ -34,11 +34,21 @@ function Write-TimingSummary {
 
 function Strip-JsoncComments {
     param([string]$RawText)
-    $noBlock = [regex]::Replace($RawText, '/\*[\s\S]*?\*/', '')
-    $lines = $noBlock -split "`r?`n" | ForEach-Object {
-        if ($_ -match '^\s*//') { "" } else { [regex]::Replace($_, '(?<!:)//.*$', '') }
-    }
-    return ($lines -join "`n")
+    return [regex]::Replace($RawText, '("(?>(?:\\.|[^"\\])*)"|//[^\r\n]*|/\*[\s\S]*?\*/)', {
+        param($m)
+        if ($m.Value.StartsWith('"')) { $m.Value } else { '' }
+    })
+}
+
+function Resolve-Net10RuntimeDir {
+    param([string]$RootPath)
+    $sharedRoot = Join-Path $RootPath "game\csgo\addons\counterstrikesharp\dotnet\shared\Microsoft.NETCore.App"
+    if (-not (Test-Path $sharedRoot)) { return $null }
+    $latest = Get-ChildItem $sharedRoot -Directory -Filter "10.*" -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending |
+        Select-Object -First 1
+    if ($latest) { return $latest.FullName }
+    return $null
 }
 
 Write-Host "========================================" -ForegroundColor Cyan
@@ -57,7 +67,8 @@ $gate1aErrors = @()
 $jsonFiles = @(
     "game\csgo\addons\counterstrikesharp\configs\core.json",
     "game\csgo\addons\counterstrikesharp\configs\plugins\cs2-store\cs2-store.json",
-    "game\csgo\addons\counterstrikesharp\configs\plugins\cs2-HitMark\cs2-HitMark.json"
+    "game\csgo\addons\counterstrikesharp\configs\plugins\cs2-HitMark\cs2-HitMark.json",
+    "tool\ze_gate_rules.json"
 )
 foreach ($rel in $jsonFiles) {
     $full = Join-Path $repoRoot $rel
@@ -75,7 +86,11 @@ foreach ($rel in $jsonFiles) {
 $jsoncFiles = @(
     "game\csgo\addons\cs2fixes\configs\zr\weapons.jsonc",
     "game\csgo\addons\cs2fixes\configs\zr\playerclass.jsonc",
-    "game\csgo\addons\StripperCS2\maps\ze_offliner\default_ents.jsonc"
+    "game\csgo\addons\cs2fixes\configs\zr\hitgroups.jsonc",
+    "game\csgo\addons\StripperCS2\maps\ze_offliner\default_ents.jsonc",
+    "game\csgo\addons\counterstrikesharp\configs\plugins\FortniteEmotesNDances\FortniteEmotesNDances.json",
+    "game\csgo\addons\counterstrikesharp\configs\plugins\BossHud\BossHud.json",
+    "game\csgo\addons\counterstrikesharp\configs\plugins\CS2MenuManager_MenuManager\CS2MenuManager_MenuManager.json"
 )
 $maplistPath = Join-Path $repoRoot "game\csgo\addons\cs2fixes\configs\maplist.jsonc"
 if (Test-Path $maplistPath) {
@@ -201,17 +216,26 @@ if (-not $FastOnly) {
     $csprojs = @(Get-ChildItem $repoRoot -Filter "*.csproj" -Recurse -ErrorAction SilentlyContinue)
     if ($csprojs.Count -gt 0) {
         $dotnetCmd = Get-Command dotnet -ErrorAction SilentlyContinue
-        $cscFallback = "C:\Users\Admin\.gemini\antigravity\brain\03b2ef4c-f9cb-4962-b182-2f15806e6f14\scratch\csc_tool\tasks\net472\csc.exe"
+        $cscCandidates = @(
+            $env:CSC_PATH,
+            "C:\Users\Admin\.gemini\antigravity\brain\03b2ef4c-f9cb-4962-b182-2f15806e6f14\scratch\csc_tool\tasks\net472\csc.exe"
+        ) | Where-Object { $_ -and (Test-Path $_) }
+        $cscFallback = $cscCandidates | Select-Object -First 1
         if ($dotnetCmd) {
             foreach ($proj in $csprojs) {
-                Write-Host "  Building $($proj.Name) (dotnet build)..." -ForegroundColor DarkGray
-                & dotnet build $proj.FullName --nologo -v quiet
+                Write-Host "  Building $($proj.Name) (dotnet build -c Release)..." -ForegroundColor DarkGray
+                $buildOut = & dotnet build $proj.FullName -c Release --nologo -v quiet 2>&1
                 if ($LASTEXITCODE -ne 0) {
-                    $gate1bErrors += "dotnet build failed for $($proj.FullName)"
+                    $gate1bErrors += "dotnet build failed for $($proj.Name): $($buildOut -join ' | ')"
+                } elseif (($buildOut -join "`n") -match 'warning CS0618') {
+                    $gate1bErrors += "Obsolete API warning (CS0618) in $($proj.Name): $($buildOut -join ' | ')"
                 }
             }
-        } elseif (Test-Path $cscFallback) {
-            $net10 = Join-Path $repoRoot "game\csgo\addons\counterstrikesharp\dotnet\shared\Microsoft.NETCore.App\10.0.3"
+        } elseif ($cscFallback) {
+            $net10 = Resolve-Net10RuntimeDir -RootPath $repoRoot
+            if (-not $net10) {
+                $gate1bErrors += "Could not locate Microsoft.NETCore.App 10.* runtime directory"
+            } else {
             $cssApi = Join-Path $repoRoot "game\csgo\addons\counterstrikesharp\api\CounterStrikeSharp.API.dll"
             $menuApi = Join-Path $repoRoot "game\csgo\addons\counterstrikesharp\shared\CS2MenuManager\CS2MenuManager.dll"
             foreach ($proj in $csprojs) {
@@ -243,11 +267,12 @@ if (-not $FastOnly) {
                     "/r:$cssApi"
                 )
                 if ($projRaw -match 'CS2MenuManager') { $refs += "/r:$menuApi" }
-                $cscOut = & $cscFallback /nologo /target:library /noconfig /nostdlib /langversion:latest /out:$tmpOut @refs @csFiles 2>&1
+                $cscOut = & $cscFallback /nologo /target:library /noconfig /nostdlib /langversion:latest /nullable:enable /warnaserror:CS0618 /out:$tmpOut @refs @csFiles 2>&1
                 if ($LASTEXITCODE -ne 0) {
                     $gate1bErrors += "Build failed for $($proj.Name): $($cscOut -join ' | ')"
                 }
                 Remove-Item $tmpOut -ErrorAction SilentlyContinue
+            }
             }
         } else {
             $gate1bErrors += "Found .csproj files but neither 'dotnet' SDK nor csc.exe fallback was found."
@@ -338,11 +363,19 @@ if (-not (Test-Path $batPath) -or ((Get-Content -Raw $batPath) -notmatch '--bind
     $gate1cErrors += "1_start_ze.bat must pass --bind-address=127.0.0.1 to mariadbd.exe"
 }
 
-$practiceSources = Get-ChildItem $repoRoot -Filter "*PracticeCmd*.cs" -Recurse -ErrorAction SilentlyContinue
-if ($practiceSources.Count -eq 0) {
-    $gate1cErrors += "PracticeCmd.cs source not found inside C:\cs2ze\ to audit [RequiresPermissions] attributes on [ConsoleCommand] handlers"
+$adminSources = @()
+foreach ($pat in @("*PracticeCmd*.cs", "*AmmoFix*.cs", "*ItemSpawnGlow*.cs", "*UserPrefsLocal*.cs")) {
+    $adminSources += @(Get-ChildItem (Join-Path $repoRoot "src") -Filter $pat -Recurse -ErrorAction SilentlyContinue)
+}
+if (-not ($adminSources | Where-Object { $_.Name -like "*PracticeCmd*.cs" })) {
+    $gate1cErrors += "PracticeCmd.cs source not found inside src\ to audit [RequiresPermissions] attributes"
 } else {
-    foreach ($src in $practiceSources) {
+    foreach ($src in $adminSources) {
+        $relSrc = Get-RelativeUnixPath -RootPath $repoRoot -FullPath $src.FullName
+        $rawSrc = Get-Content -Raw $src.FullName
+        if ($src.Name -like "*PracticeCmd*.cs" -and ($rawSrc -match 'FakeConVar<bool>.*ze_practice_mode') -and ($rawSrc -match '\[ConsoleCommand\("ze_practice_mode"')) {
+            $gate1cErrors += "${relSrc}: duplicate FakeConVar + [ConsoleCommand] registration on ze_practice_mode"
+        }
         $lines = @(Get-Content $src.FullName)
         for ($i = 0; $i -lt $lines.Length; $i++) {
             if ($lines[$i] -match '\[ConsoleCommand\(') {
@@ -350,7 +383,6 @@ if ($practiceSources.Count -eq 0) {
                 $windowEnd = [Math]::Min($lines.Length - 1, $i + 3)
                 $block = ($lines[$windowStart..$windowEnd]) -join "`n"
                 if ($block -notmatch '\[RequiresPermissions\("@css/(cheats|root)"\)\]') {
-                    $relSrc = Get-RelativeUnixPath -RootPath $repoRoot -FullPath $src.FullName
                     $gate1cErrors += "${relSrc}:$($i+1) [ConsoleCommand] missing [RequiresPermissions(""@css/cheats"")] or [RequiresPermissions(""@css/root"")]"
                 }
             }
@@ -394,7 +426,8 @@ $scopeFiles = @{
     "store_toml"   = @(
         (Join-Path $repoRoot "game\csgo\addons\counterstrikesharp\configs\plugins\cs2-store\config.toml")
     )
-    "csharp"       = @(Get-ChildItem $repoRoot -Filter "*.cs" -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
+    "csharp"       = @(Get-ChildItem (Join-Path $repoRoot "src") -Filter "*.cs" -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
+    "tool_ps1"     = @(Get-ChildItem (Join-Path $repoRoot "tool") -Filter "*.ps1" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
 }
 
 if (Test-Path $rulesFile) {
@@ -421,7 +454,7 @@ if (Test-Path $rulesFile) {
     }
 }
 
-# Secret-leak scan across .md and .txt files
+# Secret-leak scan across .md, .txt, and tool/*.ps1 files
 $secretsToCheck = @()
 $serverCfgPath = Join-Path $repoRoot "game\csgo\cfg\server.cfg"
 if (Test-Path $serverCfgPath) {
@@ -436,18 +469,29 @@ if (Test-Path $batPath) {
         $secretsToCheck += @{ Name = "GSLT (+sv_setsteamaccount)"; Value = $Matches[1] }
     }
 }
+$dbPassToCheck = ""
+if (Test-Path $storeTomlPath) {
+    $tomlContent = Get-Content -Raw $storeTomlPath
+    if ($tomlContent -match '(?m)^\s*Pass\s*=\s*"([^"]+)"' -and $Matches[1].Length -ge 3) {
+        $dbPassToCheck = $Matches[1]
+    }
+}
 
-if ($secretsToCheck.Count -gt 0) {
-    $docFiles = Get-ChildItem $repoRoot -Include *.md, *.txt -Recurse -ErrorAction SilentlyContinue
-    foreach ($doc in $docFiles) {
-        $docRaw = Get-Content -Raw $doc.FullName -ErrorAction SilentlyContinue
-        if (-not $docRaw) { continue }
-        $relDoc = Get-RelativeUnixPath -RootPath $repoRoot -FullPath $doc.FullName
-        foreach ($sec in $secretsToCheck) {
-            if ($docRaw.Contains($sec.Value)) {
-                $gate1dViolations += "[Secret Leak: $($sec.Name)] $relDoc contains raw secret value"
-            }
+$scanTargets = @(Get-ChildItem $repoRoot -Include *.md, *.txt -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\dist\\' })
+$scanTargets += @(Get-ChildItem (Join-Path $repoRoot "tool") -Filter "*.ps1" -ErrorAction SilentlyContinue)
+$dbCredRegex = if ($dbPassToCheck) { "(?i)(Pass\s*=\s*`"$([regex]::Escape($dbPassToCheck))`"|-p$([regex]::Escape($dbPassToCheck))\b)" } else { "" }
+
+foreach ($doc in $scanTargets) {
+    $docRaw = Get-Content -Raw $doc.FullName -ErrorAction SilentlyContinue
+    if (-not $docRaw) { continue }
+    $relDoc = Get-RelativeUnixPath -RootPath $repoRoot -FullPath $doc.FullName
+    foreach ($sec in $secretsToCheck) {
+        if ($docRaw.Contains($sec.Value)) {
+            $gate1dViolations += "[Secret Leak: $($sec.Name)] $relDoc contains raw secret value"
         }
+    }
+    if ($dbCredRegex -and ($docRaw -match $dbCredRegex)) {
+        $gate1dViolations += "[Secret Leak: MariaDB Pass] $relDoc contains plain-text DB password"
     }
 }
 

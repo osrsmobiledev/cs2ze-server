@@ -12,16 +12,25 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$root         = "C:\cs2ze"
+$root         = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $cs2Exe       = Join-Path $root "game\bin\win64\cs2.exe"
 $mariadbExe   = Join-Path $root "mariadb\bin\mariadbd.exe"
-$mariadbAdmin = Join-Path $root "mariadb\bin\mysqladmin.exe"
+$mariadbAdmin = Join-Path $root "mariadb\bin\mariadb-admin.exe"
 $consoleLog   = Join-Path $root "game\csgo\addons\metamod\console.log"
 $serverCfg    = Join-Path $root "game\csgo\cfg\server.cfg"
 $batFile      = Join-Path $root "game\bin\win64\1_start_ze.bat"
 $maplistFile  = Join-Path $root "game\csgo\addons\cs2fixes\configs\maplist.jsonc"
 $ewDir        = Join-Path $root "game\csgo\addons\cs2fixes\configs\entwatch\maps"
 $bhDir        = Join-Path $root "game\csgo\addons\counterstrikesharp\configs\plugins\BossHud\maps"
+$storeToml    = Join-Path $root "game\csgo\addons\counterstrikesharp\configs\plugins\cs2-store\config.toml"
+
+$dbUser = "root"; $dbPass = ""; $dbPort = "3306"
+if (Test-Path $storeToml) {
+    $tomlRaw = Get-Content -Raw $storeToml
+    if ($tomlRaw -match '(?m)^\s*User\s*=\s*"([^"]+)"') { $dbUser = $Matches[1] }
+    if ($tomlRaw -match '(?m)^\s*Pass\s*=\s*"([^"]+)"') { $dbPass = $Matches[1] }
+    if ($tomlRaw -match '(?m)^\s*Port\s*=\s*(\d+)') { $dbPort = $Matches[1] }
+}
 
 $rconMatch = (Get-Content $serverCfg | Select-String '^\s*rcon_password\s+"([^"]+)"')
 if (-not $rconMatch) { throw "Could not find rcon_password in $serverCfg" }
@@ -122,8 +131,11 @@ try {
     & powershell -ExecutionPolicy Bypass -File "$root\patch_gameinfo.ps1" | Out-Null
     if (Test-Path $consoleLog) { Remove-Item $consoleLog -Force }
 
-    $cs2Args = "-dedicated -console -usercon -condebug -nomaster -port 27015 -maxplayers 16 +ip 0.0.0.0 +sv_lan 0 ${gsltFlag}+game_type 0 +game_mode 0 +map de_dust2 +host_workshop_map 3215084604"
-    Write-Host "Launching cs2.exe on ze_minecraft_p..." -ForegroundColor Yellow
+    $firstMapProp = $mlObj.Maps.PSObject.Properties | Where-Object { $_.Value.enabled -eq $true } | Select-Object -First 1
+    $bootMapName = $firstMapProp.Name
+    $bootMapId = $firstMapProp.Value.workshop_id
+    $cs2Args = "-dedicated -console -usercon -condebug -nomaster -port 27015 -maxplayers 16 +ip 0.0.0.0 +sv_lan 0 ${gsltFlag}+game_type 0 +game_mode 0 +map de_dust2 +host_workshop_map $bootMapId"
+    Write-Host "Launching cs2.exe on $bootMapName ($bootMapId)..." -ForegroundColor Yellow
     $cs2Proc = Start-Process -FilePath $cs2Exe -WorkingDirectory "$root\game\bin\win64" -ArgumentList $cs2Args -WindowStyle Minimized -PassThru
 
     $booted = $false
@@ -132,7 +144,7 @@ try {
         if ($cs2Proc.HasExited) { throw "cs2.exe exited prematurely with code $($cs2Proc.ExitCode)" }
         if (Test-Path $consoleLog) {
             $txt = Get-Content -Raw $consoleLog -ErrorAction SilentlyContinue
-            if ($txt -match 'SV:\s+Spawn Server:\s+ze_minecraft_p' -and $txt -match 'Gameserver logged on to Steam') {
+            if ($txt -match 'Gameserver logged on to Steam' -and $txt -match "SV:\s+Spawn Server:\s+$([regex]::Escape($bootMapName))") {
                 $booted = $true
                 break
             }
@@ -229,7 +241,8 @@ finally {
         if (-not $cs2Proc.HasExited) { Stop-Process -Id $cs2Proc.Id -Force -ErrorAction SilentlyContinue }
     }
     if ($startedMariaHere) {
-        & $mariadbAdmin -h 127.0.0.1 -P 3306 -u root -pcs2ze shutdown 2>$null
+        if ($dbPass) { & $mariadbAdmin -h 127.0.0.1 -P $dbPort -u $dbUser "-p$dbPass" shutdown 2>$null }
+        else { & $mariadbAdmin -h 127.0.0.1 -P $dbPort -u $dbUser shutdown 2>$null }
         Start-Sleep -Seconds 1
     }
 }

@@ -2,19 +2,25 @@
 # Purpose: Build all src/ CounterStrikeSharp (.NET 10) plugins and package GitHub Release zips into dist/
 
 $ErrorActionPreference = "Stop"
-$root = "C:\cs2ze"
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $srcDir = Join-Path $root "src"
 $distDir = Join-Path $root "dist"
 $licenseFile = Join-Path $root "LICENSE"
 
-$net10 = Join-Path $root "game\csgo\addons\counterstrikesharp\dotnet\shared\Microsoft.NETCore.App\10.0.3"
+$sharedRoot = Join-Path $root "game\csgo\addons\counterstrikesharp\dotnet\shared\Microsoft.NETCore.App"
+$latestNet10 = Get-ChildItem $sharedRoot -Directory -Filter "10.*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+$net10 = if ($latestNet10) { $latestNet10.FullName } else { "" }
 $cssApi = Join-Path $root "game\csgo\addons\counterstrikesharp\api\CounterStrikeSharp.API.dll"
 $menuApi = Join-Path $root "game\csgo\addons\counterstrikesharp\shared\CS2MenuManager\CS2MenuManager.dll"
 
 $dotnetCmd = Get-Command dotnet -ErrorAction SilentlyContinue
-$cscFallback = "C:\Users\Admin\.gemini\antigravity\brain\03b2ef4c-f9cb-4962-b182-2f15806e6f14\scratch\csc_tool\tasks\net472\csc.exe"
-if (-not $dotnetCmd -and -not (Test-Path $cscFallback)) {
-    Write-Error "Neither 'dotnet' SDK nor csc.exe fallback was found."
+$cscCandidates = @(
+    $env:CSC_PATH,
+    "C:\Users\Admin\.gemini\antigravity\brain\03b2ef4c-f9cb-4962-b182-2f15806e6f14\scratch\csc_tool\tasks\net472\csc.exe"
+) | Where-Object { $_ -and (Test-Path $_) }
+$cscFallback = $cscCandidates | Select-Object -First 1
+if (-not $dotnetCmd -and -not $cscFallback) {
+    Write-Error "Neither 'dotnet' SDK nor csc.exe fallback (CSC_PATH) was found."
     exit 1
 }
 
@@ -54,8 +60,9 @@ foreach ($proj in $projects) {
 
     if ($dotnetCmd) {
         $outBin = Join-Path $stageDir "_build"
-        & dotnet build $proj.FullName -c Release -o $outBin --nologo | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "dotnet build failed for $pluginName" }
+        $buildOut = & dotnet build $proj.FullName -c Release -o $outBin --nologo 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "dotnet build failed for ${pluginName}: $($buildOut -join ' | ')" }
+        if (($buildOut -join "`n") -match 'warning CS0618') { throw "Obsolete API warning (CS0618) in ${pluginName}: $($buildOut -join ' | ')" }
         Copy-Item (Join-Path $outBin "$pluginName.dll") $dllOut -Force
         Remove-Item $outBin -Recurse -Force
     } else {
@@ -80,7 +87,7 @@ foreach ($proj in $projects) {
         )
         if ($projRaw -match 'CS2MenuManager' -and (Test-Path $menuApi)) { $refs += "/r:$menuApi" }
         $csPaths = @($csFiles | ForEach-Object { $_.FullName })
-        $cscOut = & $cscFallback /nologo /target:library /noconfig /nostdlib /langversion:latest /nullable:enable /out:$dllOut @refs @csPaths 2>&1
+        $cscOut = & $cscFallback /nologo /target:library /noconfig /nostdlib /langversion:latest /nullable:enable /warnaserror:CS0618 /out:$dllOut @refs @csPaths 2>&1
         if ($LASTEXITCODE -ne 0) { throw "csc build failed for ${pluginName}: $($cscOut -join ' | ')" }
     }
 

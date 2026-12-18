@@ -1,4 +1,4 @@
-# ZE Universal AmmoFix (`v4.0.0`)
+# ZE Universal AmmoFix (`v4.1.0`)
 
 ## Overview & Problem Solved
 In CS2 Zombie Escape, ported CS:GO **Ammo** items (such as `ze_shroomforest2_p`'s Ammo item) fire their particle and EntWatch cooldown, but CS2's engine no longer refills active weapon magazines (`m_iClip1`) from legacy `game_player_equip` / `trigger_multiple` setups under `sv_cheats 0`. **AmmoFix** solves this universally across ZE maps using a 3-layer `Clip1` refill system without requiring `sv_cheats 1`.

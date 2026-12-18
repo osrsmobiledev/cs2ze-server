@@ -15,12 +15,12 @@ Production-hardened Windows Counter-Strike 2 Zombie Escape (ZE) server configura
 
 | Plugin | Version | What It Fixes / Adds | Requires CS2Fixes? | Documentation |
 | :--- | :--- | :--- | :--- | :--- |
-| **AmmoFix** | `4.0.0` | Universal unlimited `Clip1` magazine refill for ZE Ammo items (`sv_cheats 0`) + `css_ammodebug` live trace | Yes (`v2.2.1+` EntWatch) | [src/AmmoFix/README.md](src/AmmoFix/README.md) |
-| **ItemSpawnGlow** | `4.1.0` | Through-wall EntWatch color glow on **unpicked** map weapons before first pickup, handing off cleanly to `entwatch_glow 9999` | Yes (`v2.2.1+` EntWatch) | [src/ItemSpawnGlow/README.md](src/ItemSpawnGlow/README.md) |
-| **UserPrefsLocal** | `1.0.2` | Loopback-only (`127.0.0.1:8787/prefs/`) JSON persistence & new-player default seeding for CS2Fixes `!hud` (`cs2f_user_prefs_api`) | Yes (`v2.2.1+` UserPrefs) | [src/UserPrefsLocal/README.md](src/UserPrefsLocal/README.md) |
-| **HealthshotCmd** | `1.5.0` | `!hshot` / `css_hshot` command for alive Humans (3 per round, resets on round start) | No | [src/HealthshotCmd/README.md](src/HealthshotCmd/README.md) |
-| **PracticeCmd** | `1.3.0` | Admin-only laser/map practice menu (`!ze`, `!god`, `!noclip`, `!saveloc`, `!tele`, `!hp`, `!slow`) gated behind `ze_practice_mode` | No (`CS2MenuManager` optional) | [src/PracticeCmd/README.md](src/PracticeCmd/README.md) |
-| **ZrCountdownAudio** | `2.0.0` | Plays `10`→`1` infection countdown audio during real ZE rounds (skips Warmup and `< zr_infect_min_count_req` players) | Yes (`v2.2.1+` ZR) | [src/ZrCountdownAudio/README.md](src/ZrCountdownAudio/README.md) |
+| **AmmoFix** | `4.1.0` | Universal unlimited `Clip1` magazine refill for ZE Ammo items (`sv_cheats 0`) + `css_ammodebug` live trace | Yes (`v2.2.1+` EntWatch) | [src/AmmoFix/README.md](src/AmmoFix/README.md) |
+| **ItemSpawnGlow** | `4.2.0` | Through-wall EntWatch color glow on **unpicked** map weapons before first pickup, handing off cleanly to `entwatch_glow 9999` | Yes (`v2.2.1+` EntWatch) | [src/ItemSpawnGlow/README.md](src/ItemSpawnGlow/README.md) |
+| **UserPrefsLocal** | `1.0.3` | Loopback-only (`127.0.0.1:8787/prefs/`) JSON persistence & new-player default seeding for CS2Fixes `!hud` (`cs2f_user_prefs_api`) | Yes (`v2.2.1+` UserPrefs) | [src/UserPrefsLocal/README.md](src/UserPrefsLocal/README.md) |
+| **HealthshotCmd** | `1.6.0` | `!hshot` / `css_hshot` command for alive Humans (3 per round, resets on round start) | No | [src/HealthshotCmd/README.md](src/HealthshotCmd/README.md) |
+| **PracticeCmd** | `1.4.0` | Admin-only laser/map practice menu (`!ze`, `!god`, `!noclip`, `!saveloc`, `!tele`, `!hp`, `!slow`) gated behind `ze_practice_mode` | No (`CS2MenuManager` optional) | [src/PracticeCmd/README.md](src/PracticeCmd/README.md) |
+| **ZrCountdownAudio** | `2.1.0` | Plays `10`→`1` infection countdown audio during real ZE rounds (skips Warmup and `< zr_infect_min_count_req` players) | Yes (`v2.2.1+` ZR) | [src/ZrCountdownAudio/README.md](src/ZrCountdownAudio/README.md) |
 
 ---
 

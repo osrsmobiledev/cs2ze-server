@@ -7,7 +7,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$root = "C:\cs2ze"
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $cs2Exe = "$root\game\bin\win64\cs2.exe"
 $csgoDir = "$root\game\csgo"
 $consoleLog = "$csgoDir\addons\metamod\console.log"
@@ -15,6 +15,18 @@ $serverCfg = "$csgoDir\cfg\server.cfg"
 $batFile = "$root\game\bin\win64\1_start_ze.bat"
 $mariadbExe = "$root\mariadb\bin\mariadbd.exe"
 $mariadbAdmin = "$root\mariadb\bin\mariadb-admin.exe"
+$storeToml = "$csgoDir\addons\counterstrikesharp\configs\plugins\cs2-store\config.toml"
+
+# Read secrets strictly in memory (never print)
+$dbUser = "root"
+$dbPass = ""
+$dbPort = "3306"
+if (Test-Path $storeToml) {
+    $tomlRaw = Get-Content -Raw $storeToml
+    if ($tomlRaw -match '(?m)^\s*User\s*=\s*"([^"]+)"') { $dbUser = $Matches[1] }
+    if ($tomlRaw -match '(?m)^\s*Pass\s*=\s*"([^"]+)"') { $dbPass = $Matches[1] }
+    if ($tomlRaw -match '(?m)^\s*Port\s*=\s*(\d+)') { $dbPort = $Matches[1] }
+}
 
 # Read secrets strictly in memory (never print)
 $rconPass = ""
@@ -256,16 +268,26 @@ try {
             $partOut      = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "cs2f_block_particle_msgs"
             $ewEnOut      = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "entwatch_enable"
             $ewHudOut     = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "entwatch_hud"
-            $ewGlowOut    = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "entwatch_glow"
-            $prefsApiOut  = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "cs2f_user_prefs_api"
-            $findEwOut    = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "find entwatch"
+            $ewGlowOut      = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "entwatch_glow"
+            $ewGlowTeamOut  = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "entwatch_glow_team"
+            $infAmmoOut     = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "cs2f_infinite_reserve_ammo"
+            $hudOutRoundOut = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "cs2f_disable_hud_outside_round"
+            $mzMinOut       = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "zr_infect_spawn_mz_min_count"
+            $clinchOut      = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "mp_match_can_clinch"
+            $prefsApiOut    = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "cs2f_user_prefs_api"
+            $findEwOut      = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "find entwatch"
 
-            Add-Check "mp_weapons_allow_map_placed = 1" ($mapPlacedOut -match '=\s*true|\b1\b') ($mapPlacedOut.Trim())
-            Add-Check "cs2f_block_particle_msgs = 0" ($partOut -match '=\s*false|=\s*0|\bfalse\b|\b0\b') ($partOut.Trim())
-            Add-Check "entwatch_enable = 1" ($ewEnOut -match '=\s*true|\b1\b') ($ewEnOut.Trim())
-            Add-Check "entwatch_hud = 1" ($ewHudOut -match '=\s*true|\b1\b') ($ewHudOut.Trim())
-            Add-Check "entwatch_glow = 9999" ($ewGlowOut -match '9999') ($ewGlowOut.Trim())
-            Add-Check "cs2f_user_prefs_api = 127.0.0.1:8787/prefs" ($prefsApiOut -match '127\.0\.0\.1:8787/prefs') ($prefsApiOut.Trim())
+            Add-Check "mp_weapons_allow_map_placed = 1" ($mapPlacedOut -match '=\s*(true|1)\b') ($mapPlacedOut.Trim())
+            Add-Check "cs2f_block_particle_msgs = 0" ($partOut -match '=\s*(false|0)\b') ($partOut.Trim())
+            Add-Check "entwatch_enable = 1" ($ewEnOut -match '=\s*(true|1)\b') ($ewEnOut.Trim())
+            Add-Check "entwatch_hud = 1" ($ewHudOut -match '=\s*(true|1)\b') ($ewHudOut.Trim())
+            Add-Check "entwatch_glow = 9999" ($ewGlowOut -match '=\s*9999\b') ($ewGlowOut.Trim())
+            Add-Check "entwatch_glow_team = 0" ($ewGlowTeamOut -match '=\s*(false|0)\b') ($ewGlowTeamOut.Trim())
+            Add-Check "cs2f_infinite_reserve_ammo = 1" ($infAmmoOut -match '=\s*(true|1)\b') ($infAmmoOut.Trim())
+            Add-Check "cs2f_disable_hud_outside_round = 1" ($hudOutRoundOut -match '=\s*(true|1)\b') ($hudOutRoundOut.Trim())
+            Add-Check "zr_infect_spawn_mz_min_count = 1" ($mzMinOut -match '=\s*1\b') ($mzMinOut.Trim())
+            Add-Check "mp_match_can_clinch = 0" ($clinchOut -match '=\s*(false|0)\b') ($clinchOut.Trim())
+            Add-Check "cs2f_user_prefs_api = 127.0.0.1:8787/prefs/" ($prefsApiOut -match '127\.0\.0\.1:8787/prefs/') ($prefsApiOut.Trim())
 
             $logAfter = Get-Content -Raw $consoleLog -ErrorAction SilentlyContinue
             $ewParseErr = ($logAfter -match '(?i)EntWatch.*(error|fail|parse)')
@@ -307,7 +329,8 @@ finally {
         if (-not $cs2Proc.HasExited) { Stop-Process -Id $cs2Proc.Id -Force -ErrorAction SilentlyContinue }
     }
     if ($startedMariaHere) {
-        & $mariadbAdmin -h 127.0.0.1 -P 3306 -u root -pcs2ze shutdown 2>$null
+        if ($dbPass) { & $mariadbAdmin -h 127.0.0.1 -P $dbPort -u $dbUser "-p$dbPass" shutdown 2>$null }
+        else { & $mariadbAdmin -h 127.0.0.1 -P $dbPort -u $dbUser shutdown 2>$null }
         Start-Sleep -Seconds 1
         Get-Process mariadbd -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     }

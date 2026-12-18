@@ -1,4 +1,4 @@
-# PracticeCmd (`v1.3.0`)
+# PracticeCmd (`v1.4.0`)
 
 ## Overview & Problem Solved
 Provides an admin-only ZE laser/map practice toolkit (`!ze`, `!god`, `!noclip`, `!saveloc`, `!tele`, `!hp`, `!slow`) that stays **disabled in live multiplayer** unless an admin explicitly enables `ze_practice_mode 1`.

@@ -151,7 +151,7 @@ public sealed class ZrCountdownAudioPlugin : BasePlugin
         int activePlayers = Utilities.GetPlayers().Count(p =>
             p.IsValid &&
             !p.IsHLTV &&
-            p.Connected == (PlayerConnectedState)0 &&
+            p.Connected == PlayerConnectedState.Connected &&
             (p.Team == CsTeam.CounterTerrorist || p.Team == CsTeam.Terrorist));
 
         if (activePlayers < minPlayers)

@@ -1,4 +1,4 @@
-# ZE Unpicked Item Spawn Glow (`v4.1.0`)
+# ZE Unpicked Item Spawn Glow (`v4.2.0`)
 
 ## Overview & Problem Solved
 CS2Fixes's built-in `entwatch_glow 9999` only glows **dropped** EntWatch items—unpicked map-spawned weapons do not glow through walls at round start. **ItemSpawnGlow** attaches a crash-safe `prop_dynamic` glow proxy (`GlowType = 3`, `kRenderNormal` `alpha = 255`) in each item's EntWatch RGB color at spawn, then removes it on first pickup so CS2Fixes `entwatch_glow 9999` takes over cleanly.

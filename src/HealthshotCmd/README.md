@@ -1,4 +1,4 @@
-# HealthshotCmd (`v1.5.0`)
+# HealthshotCmd (`v1.6.0`)
 
 ## Overview & Problem Solved
 Gives alive Humans (`CounterTerrorist`) a simple `!hshot` / `css_hshot` command to receive a Medi-Shot (`weapon_healthshot`), capped at **3 uses per round** and reset cleanly on every round start.

@@ -21,7 +21,7 @@ Local Windows CS2 ZE practice server in `C:\cs2ze\` (`connect 127.0.0.1:27015`).
 
 ### Database & Persistence
 - **Portable MariaDB 11.4.0** installed in `C:\cs2ze\mariadb\`
-  - Database `cs2store` on `127.0.0.1:3306` (`User = "root"`, `Pass = "cs2ze"`).
+  - Database `cs2store` on `127.0.0.1:3306` (`User = "root"`, `Pass = "<REDACTED_DB_PASS>"`).
   - Wired into `game\csgo\addons\counterstrikesharp\configs\plugins\cs2-store\config.toml`.
   - Auto-starts minimized and cleanly shuts down via `game\bin\win64\1_start_ze.bat`.
 

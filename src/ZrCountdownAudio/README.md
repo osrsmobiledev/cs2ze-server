@@ -1,4 +1,4 @@
-# ZR 10-to-1 Countdown Audio (`v2.0.0`)
+# ZR 10-to-1 Countdown Audio (`v2.1.0`)
 
 ## Overview & Problem Solved
 Plays the `10`→`1` Zombie:Reborn infection countdown audio (`soundevents/soundevents_cola_countdown.vsndevts`) before Mother Zombies spawn, while **skipping Warmup** and **skipping low-pop rounds** (`< zr_infect_min_count_req` players) so countdown audio never overlaps Warmup.
