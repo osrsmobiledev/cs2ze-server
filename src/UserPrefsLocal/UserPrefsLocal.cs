@@ -21,12 +21,12 @@ namespace UserPrefsLocal;
 public sealed class UserPrefsLocalPlugin : BasePlugin
 {
     public override string ModuleName => "CS2Fixes Local User Preferences API";
-    public override string ModuleVersion => "1.0.1";
+    public override string ModuleVersion => "1.0.2";
     public override string ModuleAuthor => "osrsmobiledev";
     public override string ModuleDescription => "Loopback-only JSON persistence and new-player default seeding for cs2f_user_prefs_api (no admin URL ACL required).";
 
     private const int ListenPort = 8787;
-    private static readonly Regex SteamId64Regex = new(@"\b(7656119\d{10})\b", RegexOptions.Compiled);
+    private static readonly Regex SteamId64Regex = new(@"(7656119\d{10})", RegexOptions.Compiled);
 
     private static readonly JsonSerializerOptions JsonOutOptions = new()
     {
