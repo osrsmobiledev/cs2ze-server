@@ -235,6 +235,10 @@ if (-not $FastOnly) {
                     "/r:$net10\System.Memory.dll",
                     "/r:$net10\System.Text.RegularExpressions.dll",
                     "/r:$net10\System.Drawing.Primitives.dll",
+                    "/r:$net10\System.Net.Sockets.dll",
+                    "/r:$net10\System.Net.Primitives.dll",
+                    "/r:$net10\System.Threading.dll",
+                    "/r:$net10\System.IO.FileSystem.dll",
                     "/r:$cssApi"
                 )
                 if ($projRaw -match 'CS2MenuManager') { $refs += "/r:$menuApi" }

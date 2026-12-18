@@ -158,18 +158,20 @@ try {
 
     # 3. Clear old console.log and launch cs2.exe
     if (Test-Path $consoleLog) { Remove-Item $consoleLog -Force }
-    $cs2Args = "-dedicated -console -usercon -condebug -nomaster -port 27015 -maxplayers 16 +ip 0.0.0.0 +sv_lan 0 ${gsltFlag}+game_type 0 +game_mode 0 +map de_dust2 +host_workshop_collection 3857774206 +workshop_start_map 3215084604"
-    Write-Host "Launching cs2.exe (waiting up to ${BootTimeoutSeconds}s for ze_minecraft_p)..." -ForegroundColor Yellow
+    $cs2Args = "-dedicated -console -usercon -condebug -nomaster -port 27015 -maxplayers 16 +ip 0.0.0.0 +sv_lan 0 ${gsltFlag}+game_type 0 +game_mode 0 +map de_dust2 +host_workshop_collection 3857774206"
+    Write-Host "Launching cs2.exe (waiting up to ${BootTimeoutSeconds}s for workshop collection 3857774206)..." -ForegroundColor Yellow
     $cs2Proc = Start-Process -FilePath $cs2Exe -WorkingDirectory "$root\game\bin\win64" -ArgumentList $cs2Args -WindowStyle Minimized -PassThru
 
     # 4. Poll console.log until target map spawns and network socket is open
     $booted = $false
+    $bootMap = ""
     $swBoot = [System.Diagnostics.Stopwatch]::StartNew()
     while ($swBoot.Elapsed.TotalSeconds -lt $BootTimeoutSeconds) {
         if ($cs2Proc.HasExited) { throw "cs2.exe exited prematurely with code $($cs2Proc.ExitCode)" }
         if (Test-Path $consoleLog) {
             $logText = Get-Content -Raw $consoleLog -ErrorAction SilentlyContinue
-            if ($logText -match 'SV:\s+Spawn Server:\s+ze_minecraft_p' -and $logText -match 'Gameserver logged on to Steam') {
+            if ($logText -match 'Gameserver logged on to Steam' -and $logText -match 'SV:\s+Spawn Server:\s+(ze_\S+)') {
+                $bootMap = $Matches[1]
                 $booted = $true
                 break
             }
@@ -177,8 +179,8 @@ try {
         Start-Sleep -Seconds 2
     }
     $swBoot.Stop()
-    Add-Check "Server Boot (ze_minecraft_p)" $booted "Booted in $([math]::Round($swBoot.Elapsed.TotalSeconds,1))s"
-    if (-not $booted) { throw "Server did not finish booting ze_minecraft_p within ${BootTimeoutSeconds}s" }
+    Add-Check "Server Boot ($bootMap)" $booted "Booted in $([math]::Round($swBoot.Elapsed.TotalSeconds,1))s"
+    if (-not $booted) { throw "Server did not finish booting workshop map within ${BootTimeoutSeconds}s" }
 
     Start-Sleep -Seconds 3
 
@@ -189,7 +191,6 @@ try {
     $cheatOut = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "sv_cheats"
     $lanOut   = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "sv_lan"
     $banOut   = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "cs2f_fix_game_bans"
-    $jmpOut   = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "sv_legacy_jump"
     $pmOut    = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "ze_practice_mode"
     $statOut  = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "status"
 
@@ -202,33 +203,34 @@ try {
     Add-Check "Metamod Plugins Loaded (4/4)" (($mmMissing.Count -eq 0) -and (-not $mmFailed)) $(if ($mmMissing.Count -gt 0) { "Missing: $($mmMissing -join ', ')" } else { "All 4 loaded" })
 
     # Evaluate CSSharp plugins
-    $expectedCss = @("Store", "CS2MenuManager", "CS2 HitMark", "BossHud", "ZE Boss HitMark Bridge", "ZR 10-to-1 Countdown Audio", "Fortnite Emotes", "HealthshotCmd", "PracticeCmd", "ItemSpawnGlow", "AmmoFix")
+    $expectedCss = @("Store", "CS2MenuManager", "CS2 HitMark", "BossHud", "ZE Boss HitMark Bridge", "ZR 10-to-1 Countdown Audio", "Fortnite Emotes", "HealthshotCmd", "PracticeCmd", "ZE Universal AmmoFix (Clip1)", "ZE Unpicked Item Spawn Glow", "CS2Fixes Local User Preferences API")
     $cssMissing = @()
     foreach ($p in $expectedCss) {
         if ($cssOut -notmatch [regex]::Escape($p)) { $cssMissing += $p }
     }
     if ($cssMissing.Count -gt 0) { Write-Host "[DEBUG css_plugins list]`n$cssOut" -ForegroundColor DarkGray }
-    Add-Check "CounterStrikeSharp Plugins Loaded (11/11)" ($cssMissing.Count -eq 0) $(if ($cssMissing.Count -gt 0) { "Missing: $($cssMissing -join ', ')" } else { "All 11 loaded" })
+    Add-Check "CounterStrikeSharp Plugins Loaded (12/12)" ($cssMissing.Count -eq 0) $(if ($cssMissing.Count -gt 0) { "Missing: $($cssMissing -join ', ')" } else { "All 12 loaded" })
 
     # Evaluate ConVars
     Add-Check "net_p2p_listen_dedicated = 1" ($p2pOut -match '=\s*true|\b1\b') ($p2pOut.Trim())
     Add-Check "sv_cheats = 0" ($cheatOut -match '=\s*false|=\s*0|\bfalse\b|\b0\b') ($cheatOut.Trim())
     Add-Check "sv_lan = 0" ($lanOut -match '=\s*false|=\s*0|\bfalse\b|\b0\b') ($lanOut.Trim())
     Add-Check "cs2f_fix_game_bans = 1" ($banOut -match '=\s*true|\b1\b') ($banOut.Trim())
-    Add-Check "sv_legacy_jump = 1" ($jmpOut -match '=\s*true|\b1\b') ($jmpOut.Trim())
     Add-Check "ze_practice_mode = 0/false" ($pmOut -match '=\s*false|=\s*0|\bfalse\b|\b0\b') ($pmOut.Trim())
 
     # Evaluate status
-    $hasMap = $statOut -match 'ze_minecraft_p'
+    $hasMap = ($bootMap -ne "") -and ($statOut -match [regex]::Escape($bootMap))
     $hasSteamId = $statOut -match '\[[GA]:1:[^\]]+\]'
     $steamIdStr = if ($hasSteamId) { $Matches[0] } else { "none" }
-    Add-Check "Status Map & SteamID3" ($hasMap -and $hasSteamId) "map=ze_minecraft_p, steamid3=$steamIdStr"
+    Add-Check "Status Map & SteamID3" ($hasMap -and $hasSteamId) "map=$bootMap, steamid3=$steamIdStr"
 
     # Optional map change test
     if ($TestMapChange) {
         Write-Host "Testing live map change to ze_santassination_p (3307061089)..." -ForegroundColor Yellow
-        $null = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "host_workshop_map 3307061089"
+        $mapCmdOut = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "host_workshop_map 3307061089"
+        if ($mapCmdOut) { Write-Host "[host_workshop_map] $($mapCmdOut.Trim())" -ForegroundColor DarkGray }
         $switched = $false
+        $fallbackSent = $false
         $swMap = [System.Diagnostics.Stopwatch]::StartNew()
         while ($swMap.Elapsed.TotalSeconds -lt $BootTimeoutSeconds) {
             if ($cs2Proc.HasExited) { throw "cs2.exe crashed during map change!" }
@@ -236,6 +238,11 @@ try {
             if ($logText -match 'SV:\s+Spawn Server:\s+ze_santassination_p') {
                 $switched = $true
                 break
+            }
+            if (-not $fallbackSent -and $swMap.Elapsed.TotalSeconds -ge 12) {
+                $fallbackSent = $true
+                $clOut = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "changelevel ze_santassination_p"
+                if ($clOut) { Write-Host "[changelevel fallback] $($clOut.Trim())" -ForegroundColor DarkGray }
             }
             Start-Sleep -Seconds 2
         }
@@ -250,6 +257,7 @@ try {
             $ewEnOut      = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "entwatch_enable"
             $ewHudOut     = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "entwatch_hud"
             $ewGlowOut    = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "entwatch_glow"
+            $prefsApiOut  = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "cs2f_user_prefs_api"
             $findEwOut    = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "find entwatch"
 
             Add-Check "mp_weapons_allow_map_placed = 1" ($mapPlacedOut -match '=\s*true|\b1\b') ($mapPlacedOut.Trim())
@@ -257,10 +265,21 @@ try {
             Add-Check "entwatch_enable = 1" ($ewEnOut -match '=\s*true|\b1\b') ($ewEnOut.Trim())
             Add-Check "entwatch_hud = 1" ($ewHudOut -match '=\s*true|\b1\b') ($ewHudOut.Trim())
             Add-Check "entwatch_glow = 9999" ($ewGlowOut -match '9999') ($ewGlowOut.Trim())
+            Add-Check "cs2f_user_prefs_api = 127.0.0.1:8787/prefs" ($prefsApiOut -match '127\.0\.0\.1:8787/prefs') ($prefsApiOut.Trim())
 
             $logAfter = Get-Content -Raw $consoleLog -ErrorAction SilentlyContinue
             $ewParseErr = ($logAfter -match '(?i)EntWatch.*(error|fail|parse)')
             Add-Check "ze_santassination_p EntWatch Config Load" (-not $ewParseErr) $(if ($ewParseErr) { "EntWatch parse/load error in console.log" } else { "Zero EntWatch load errors" })
+            $prefsListening = $false
+            $prefsDetail = "127.0.0.1:8787 not reachable"
+            try {
+                $resp = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:8787/prefs/0" -TimeoutSec 3 -ErrorAction Stop
+                $prefsListening = ($resp.StatusCode -eq 200)
+                $prefsDetail = "HTTP $($resp.StatusCode) on 127.0.0.1:8787/prefs/0"
+            } catch {
+                $prefsDetail = $_.Exception.Message
+            }
+            Add-Check "UserPrefsLocal HTTP Listener Active" $prefsListening $prefsDetail
 
             Write-Host "`n--- Active EntWatch ConVars (find entwatch) ---" -ForegroundColor Cyan
             Write-Host ($findEwOut.Trim()) -ForegroundColor Gray

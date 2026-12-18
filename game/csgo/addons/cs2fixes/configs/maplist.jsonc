@@ -1,6 +1,5 @@
 {
   "Maps": {
-    "ze_minecraft_p":             { "enabled": true, "workshop_id": 3215084604, "display_name": "ze_minecraft_p",             "min_players": 0, "cooldown": 2 },
     "ze_tilex_escape_p":          { "enabled": true, "workshop_id": 3109957993, "display_name": "ze_tilex_escape_p",          "min_players": 0, "cooldown": 2 },
     "ze_shroomforest2_p":         { "enabled": true, "workshop_id": 3258673372, "display_name": "ze_shroomforest2_p",         "min_players": 0, "cooldown": 3 },
     "ze_boatescape888":           { "enabled": true, "workshop_id": 3169214837, "display_name": "ze_boatescape888",           "min_players": 0, "cooldown": 2 },
