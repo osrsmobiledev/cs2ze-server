@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
     Deep Automated Pre-Playtest Audit:
-    1. Runs a 20s bot-round sanity check on ze_minecraft_p (ZR infection + countdown).
-    2. Live-loads all 16 maps in maplist.jsonc one by one via RCON host_workshop_map.
+    1. Runs a 20s bot-round sanity check on the first enabled map in maplist.jsonc (ZR infection + countdown).
+    2. Live-loads all enabled maps in maplist.jsonc one by one via RCON host_workshop_map.
     3. Captures exact status map name, capitalization match, EntWatch/BossHud load, and console.log errors.
 #>
 param(
@@ -117,13 +117,13 @@ $results = @()
 
 try {
     Write-Host "========================================" -ForegroundColor Cyan
-    Write-Host " CS2 ZE 16-Map Deep Pre-Playtest Audit  " -ForegroundColor Cyan
+    Write-Host " CS2 ZE Maplist Deep Pre-Playtest Audit " -ForegroundColor Cyan
     Write-Host "========================================" -ForegroundColor Cyan
 
     $existingMaria = Get-Process mariadbd -ErrorAction SilentlyContinue
     if (-not $existingMaria) {
-        Write-Host "Starting local MariaDB (127.0.0.1:3306)..." -ForegroundColor Yellow
-        $null = Start-Process -FilePath $mariadbExe -ArgumentList "--datadir=$root\mariadb\data", "--bind-address=127.0.0.1", "--port=3306" -WindowStyle Hidden -PassThru
+        Write-Host "Starting local MariaDB (127.0.0.1:$dbPort)..." -ForegroundColor Yellow
+        $null = Start-Process -FilePath $mariadbExe -ArgumentList "--datadir=$root\mariadb\data", "--bind-address=127.0.0.1", "--port=$dbPort" -WindowStyle Hidden -PassThru
         $startedMariaHere = $true
         Start-Sleep -Seconds 2
     }
@@ -166,7 +166,7 @@ try {
     $null = Invoke-RconCommand "127.0.0.1" 27015 $rconPass "bot_kick"
     Start-Sleep -Seconds 2
 
-    # --- Cycle all 16 maps ---
+    # --- Cycle all enabled maps in maplist.jsonc ---
     $idx = 0
     $totalMaps = @($mlObj.Maps.PSObject.Properties).Count
     foreach ($prop in $mlObj.Maps.PSObject.Properties) {
@@ -247,6 +247,6 @@ finally {
     }
 }
 
-Write-Host "`n=== 16-MAP AUDIT SUMMARY ===" -ForegroundColor Cyan
+Write-Host "`n=== MAPLIST AUDIT SUMMARY ===" -ForegroundColor Cyan
 $results | Format-Table -AutoSize
 $results | ConvertTo-Json -Depth 3 | Set-Content (Join-Path $root "tool\last_16map_audit.json")

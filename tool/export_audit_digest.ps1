@@ -61,7 +61,7 @@ function Protect-Text {
     # Scrub generic credential assignments & DB password in credential context only (never corrupts C:\cs2ze\)
     $result = [regex]::Replace($result, '(?im)(\bPass\s*=\s*")[^"]+(")', '$1<REDACTED>$2')
     $result = [regex]::Replace($result, '(?im)(\bPassword\s*=\s*)([^;\s"'']+)', '$1<REDACTED>')
-    $result = [regex]::Replace($result, '(?i)(mariadb-?admin|mysqladmin)([^\r\n]*?\s"?-p)([^\s"'']+)', '$1$2<REDACTED>')
+    $result = [regex]::Replace($result, '(?i)(mariadb-?admin|mysqladmin)([^\r\n]*?\s"?-p)((?!\$)[^\s"'']+)', '$1$2<REDACTED>')
     if ($dbPass) {
         $result = [regex]::Replace($result, "(?i)(-p)$([regex]::Escape($dbPass))\b", '$1<REDACTED>')
     }

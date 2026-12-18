@@ -158,8 +158,8 @@ try {
     # 1. Start MariaDB if needed
     $existingMaria = Get-Process mariadbd -ErrorAction SilentlyContinue
     if (-not $existingMaria) {
-        Write-Host "Starting local MariaDB (127.0.0.1:3306)..." -ForegroundColor Yellow
-        $null = Start-Process -FilePath $mariadbExe -ArgumentList "--datadir=$root\mariadb\data", "--bind-address=127.0.0.1", "--port=3306" -WindowStyle Hidden -PassThru
+        Write-Host "Starting local MariaDB (127.0.0.1:$dbPort)..." -ForegroundColor Yellow
+        $null = Start-Process -FilePath $mariadbExe -ArgumentList "--datadir=$root\mariadb\data", "--bind-address=127.0.0.1", "--port=$dbPort" -WindowStyle Hidden -PassThru
         $startedMariaHere = $true
         Start-Sleep -Seconds 2
     }
@@ -224,11 +224,11 @@ try {
     Add-Check "CounterStrikeSharp Plugins Loaded (12/12)" ($cssMissing.Count -eq 0) $(if ($cssMissing.Count -gt 0) { "Missing: $($cssMissing -join ', ')" } else { "All 12 loaded" })
 
     # Evaluate ConVars
-    Add-Check "net_p2p_listen_dedicated = 1" ($p2pOut -match '=\s*true|\b1\b') ($p2pOut.Trim())
-    Add-Check "sv_cheats = 0" ($cheatOut -match '=\s*false|=\s*0|\bfalse\b|\b0\b') ($cheatOut.Trim())
-    Add-Check "sv_lan = 0" ($lanOut -match '=\s*false|=\s*0|\bfalse\b|\b0\b') ($lanOut.Trim())
-    Add-Check "cs2f_fix_game_bans = 1" ($banOut -match '=\s*true|\b1\b') ($banOut.Trim())
-    Add-Check "ze_practice_mode = 0/false" ($pmOut -match '=\s*false|=\s*0|\bfalse\b|\b0\b') ($pmOut.Trim())
+    Add-Check "net_p2p_listen_dedicated = 1" ($p2pOut -match '=\s*(true|1)\b') ($p2pOut.Trim())
+    Add-Check "sv_cheats = 0" ($cheatOut -match '=\s*(false|0)\b') ($cheatOut.Trim())
+    Add-Check "sv_lan = 0" ($lanOut -match '=\s*(false|0)\b') ($lanOut.Trim())
+    Add-Check "cs2f_fix_game_bans = 1" ($banOut -match '=\s*(true|1)\b') ($banOut.Trim())
+    Add-Check "ze_practice_mode = 0/false" ($pmOut -match '=\s*(false|0)\b') ($pmOut.Trim())
 
     # Evaluate status
     $hasMap = ($bootMap -ne "") -and ($statOut -match [regex]::Escape($bootMap))
